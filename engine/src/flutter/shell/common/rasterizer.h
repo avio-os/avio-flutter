@@ -846,6 +846,14 @@ class Rasterizer final : public SnapshotDelegate,
       float device_pixel_ratio,
       std::optional<fml::TimePoint> presentation_time);
 
+  // The draw status that carries a refused root render target's terminal, or
+  // nullopt when the target was granted or no acquisition was made. Nothing
+  // was leased for a refused target, so no presentation callback can end its
+  // opportunity: the acquisition result alone owns that one terminal, whatever
+  // else the frame turned out to be.
+  std::optional<DrawSurfaceStatus> RefusedRootRenderTargetStatus(
+      int64_t view_id) const;
+
   ViewRecord& EnsureViewRecord(int64_t view_id);
 
   void FireNextFrameCallbackIfPresent();

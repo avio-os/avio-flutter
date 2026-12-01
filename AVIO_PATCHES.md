@@ -2162,6 +2162,30 @@ delivery with software targets for 1000 display grants, refusing a fifth of
 acquisitions with every typed outcome and one present in twenty. The Vulkan
 selected-target raster path has no such harness yet.
 
+### Patch 71: a refused root target ends a rejected frame's opportunity
+
+In selected-target mode a refused root render target (Backpressured, Withdrawn,
+Removed, EpochStale or HostRejected) still answers with the unavailable
+target's framebuffer info, so raster validates the frame's window previews and
+compositor materials. When those were invalid, `DrawToSurfaceUnsafe` returned
+`kRejected` without reading the acquisition. `kRejected` assumes the embedder's
+root presentation callback already sent the typed rejection, but
+`SubmitRootRenderTarget` returns before that callback for any target it did not
+grant. The target got no terminal, so its display's later frames waited behind
+the opportunity for good, the shape of the 2026-11-25 whole-shell freeze
+(grant 1014 owed, nothing produced). The compositor holds a display's next
+baton until the prior grant completes, so the engine's next request stayed
+pending, every later request (and the framework's frame latch) coalesced into
+it, and the shell never asked for another frame even while Dart kept running.
+
+`Rasterizer::RefusedRootRenderTargetStatus` is now the one mapping from a
+refused acquisition to its draw status, and a rejected frame consults it first:
+the acquisition result owns a refused target's single terminal whatever else
+the frame was. A granted target's typed rejection is unchanged.
+`ExactTerminality/RefusedTargetRejectedFrameTest` (shell_unittests) covers an
+invalid window preview and an invalid compositor material against every
+refusal, and fails on the code before this patch.
+
 ## Evaluated Gaussian snapshot coordinates (local VM repair)
 
 Gaussian downsampling samples the evaluated snapshot's physical texel rectangle.

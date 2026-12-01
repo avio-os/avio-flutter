@@ -16,6 +16,7 @@
 #include "flutter/flow/layers/avio_compositor_material_layer.h"
 #include "flutter/flow/layers/avio_frame_metadata_layer.h"
 #include "flutter/flow/layers/avio_hit_region_layer.h"
+#include "flutter/flow/layers/avio_window_preview_layer.h"
 #include "flutter/flow/layers/display_list_layer.h"
 #include "flutter/flow/layers/transform_layer.h"
 #include "flutter/fml/synchronization/count_down_latch.h"
@@ -1310,6 +1311,151 @@ INSTANTIATE_TEST_SUITE_P(
             ExternalViewEmbedder::RootRenderTargetAcquisition::kInvalid,
             DrawSurfaceStatus::kTargetAcquisitionInvalid,
             FrameOpportunityOutcome::kHostRejected)));
+
+enum class InvalidSelectedTargetContent { kWindowPreview, kCompositorMaterial };
+
+class RefusedTargetRejectedFrameTest
+    : public ::testing::TestWithParam<std::tuple<
+          InvalidSelectedTargetContent,
+          std::tuple<ExternalViewEmbedder::RootRenderTargetAcquisition,
+                     DrawSurfaceStatus,
+                     FrameOpportunityOutcome,
+                     bool>>> {};
+
+// A refused target's frame may also hold content that selected-target raster
+// rejects. Nothing was leased, so the embedder's presentation callback never
+// runs for it: the acquisition result must still end the opportunity exactly
+// once, or the display's later frames wait behind it forever.
+TEST_P(RefusedTargetRejectedFrameTest, AcquisitionOwnsTheOneTerminal) {
+  const auto [content, refusal] = GetParam();
+  const auto [acquisition, draw_status, outcome, rearms] = refusal;
+  std::string test_name =
+      ::testing::UnitTest::GetInstance()->current_test_info()->name();
+  ThreadHost thread_host("io.flutter.test." + test_name + ".",
+                         ThreadHost::Type::kPlatform |
+                             ThreadHost::Type::kRaster | ThreadHost::Type::kIo |
+                             ThreadHost::Type::kUi);
+  TaskRunners task_runners("test", thread_host.platform_thread->GetTaskRunner(),
+                           thread_host.raster_thread->GetTaskRunner(),
+                           thread_host.ui_thread->GetTaskRunner(),
+                           thread_host.io_thread->GetTaskRunner());
+  NiceMock<MockDelegate> delegate;
+  Settings settings;
+  ON_CALL(delegate, GetSettings()).WillByDefault(ReturnRef(settings));
+  EXPECT_CALL(delegate, GetTaskRunners())
+      .WillRepeatedly(ReturnRef(task_runners));
+  EXPECT_CALL(delegate, OnFrameRasterized(_));
+  EXPECT_CALL(delegate,
+              OnFrameOpportunityOutcome(91, 11, kImplicitViewId, outcome))
+      .WillOnce(Return(true));
+  if (rearms) {
+    EXPECT_CALL(delegate, OnFrameOpportunityBackpressured(
+                              11, std::set<int64_t>{kImplicitViewId}));
+  } else {
+    EXPECT_CALL(delegate, OnFrameOpportunityBackpressured(_, _)).Times(0);
+  }
+
+  auto rasterizer = std::make_unique<Rasterizer>(delegate);
+  auto surface = std::make_unique<NiceMock<MockSurface>>();
+  auto external_view_embedder =
+      std::make_shared<NiceMock<MockExternalViewEmbedder>>();
+  rasterizer->SetExternalViewEmbedder(external_view_embedder);
+
+  const DlISize frame_size(64, 64);
+  SurfaceFrame::FramebufferInfo framebuffer_info;
+  framebuffer_info.supports_readback = true;
+  auto surface_frame = std::make_unique<SurfaceFrame>(
+      nullptr, framebuffer_info,
+      /*encode_callback=*/[](const SurfaceFrame&, DlCanvas*) { return true; },
+      /*submit_callback=*/[](const SurfaceFrame&) { return true; }, frame_size);
+  EXPECT_CALL(*surface, AllowsDrawingWhenGpuDisabled()).WillOnce(Return(true));
+  EXPECT_CALL(*surface, AcquireFrame(frame_size))
+      .WillOnce(Return(ByMove(std::move(surface_frame))));
+  EXPECT_CALL(*surface, MakeRenderContextCurrent())
+      .WillOnce(Return(ByMove(std::make_unique<GLContextDefaultResult>(true))));
+  // A refused acquisition still answers with the unavailable target's info,
+  // so raster runs in selected-target mode and validates the content.
+  EXPECT_CALL(*external_view_embedder,
+              AcquireRootRenderTarget(kImplicitViewId, nullptr, _))
+      .WillOnce(Return(framebuffer_info));
+  EXPECT_CALL(*external_view_embedder,
+              GetRootRenderTargetAcquisition(kImplicitViewId))
+      .WillRepeatedly(Return(acquisition));
+  EXPECT_CALL(*external_view_embedder,
+              SubmitFlutterView(kImplicitViewId, nullptr, _, _));
+
+  rasterizer->Setup(std::move(surface));
+  fml::AutoResetWaitableEvent latch;
+  thread_host.raster_thread->GetTaskRunner()->PostTask([&] {
+    auto pipeline = std::make_shared<FramePipeline>(/*depth=*/10);
+    std::shared_ptr<ContainerLayer> root;
+    if (content == InvalidSelectedTargetContent::kWindowPreview) {
+      root = std::make_shared<ContainerLayer>();
+      // Surface 0 names no window, which selected-target raster rejects.
+      root->Add(std::make_shared<AvioWindowPreviewLayer>(
+          0u, DlRect::MakeXYWH(0.0f, 0.0f, 20.0f, 20.0f), 0.0f));
+    } else {
+      // A non-uniform scale cannot carry a material's exact shape.
+      root = std::make_shared<TransformLayer>(
+          DlMatrix::MakeScale({2.0f, 1.0f, 1.0f}));
+      root->Add(
+          std::make_shared<AvioCompositorMaterialLayer>(AvioCompositorMaterial{
+              .id = 0u,
+              .rect = DlRect::MakeXYWH(0.0f, 0.0f, 20.0f, 20.0f),
+              .recipe = AvioCompositorMaterialRecipe::kTiered,
+              .tier = 2u,
+          }));
+    }
+    auto layer_tree = std::make_unique<LayerTree>(root, frame_size);
+    auto recorder = CreateFinishedBuildRecorder();
+    recorder->SetFrameOpportunity(91, 11, {kImplicitViewId});
+    auto layer_tree_item = std::make_unique<FrameItem>(
+        SingleLayerTreeList(kImplicitViewId, std::move(layer_tree),
+                            kDevicePixelRatio),
+        std::move(recorder));
+    EXPECT_TRUE(
+        pipeline->Produce().Complete(std::move(layer_tree_item)).success);
+    ON_CALL(delegate, ShouldDiscardLayerTree).WillByDefault(Return(false));
+
+    EXPECT_EQ(rasterizer->Draw(pipeline), DrawStatus::kDone);
+    EXPECT_EQ(rasterizer->GetLastDrawStatus(kImplicitViewId), draw_status);
+    latch.Signal();
+  });
+  latch.Wait();
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    ExactTerminality,
+    RefusedTargetRejectedFrameTest,
+    ::testing::Combine(
+        ::testing::Values(InvalidSelectedTargetContent::kWindowPreview,
+                          InvalidSelectedTargetContent::kCompositorMaterial),
+        ::testing::Values(
+            std::make_tuple(ExternalViewEmbedder::RootRenderTargetAcquisition::
+                                kBackpressured,
+                            DrawSurfaceStatus::kTargetBackpressured,
+                            FrameOpportunityOutcome::kBackpressured,
+                            true),
+            std::make_tuple(
+                ExternalViewEmbedder::RootRenderTargetAcquisition::kWithdrawn,
+                DrawSurfaceStatus::kTargetWithdrawn,
+                FrameOpportunityOutcome::kTargetWithdrawn,
+                false),
+            std::make_tuple(
+                ExternalViewEmbedder::RootRenderTargetAcquisition::kRemoved,
+                DrawSurfaceStatus::kTargetRemoved,
+                FrameOpportunityOutcome::kTargetRemoved,
+                false),
+            std::make_tuple(
+                ExternalViewEmbedder::RootRenderTargetAcquisition::kEpochStale,
+                DrawSurfaceStatus::kTargetEpochStale,
+                FrameOpportunityOutcome::kEpochStale,
+                false),
+            std::make_tuple(
+                ExternalViewEmbedder::RootRenderTargetAcquisition::kInvalid,
+                DrawSurfaceStatus::kTargetAcquisitionInvalid,
+                FrameOpportunityOutcome::kHostRejected,
+                false))));
 
 TEST(RasterizerTest, backpressuredRootTargetKeepsTheRetainedTree) {
   std::string test_name =

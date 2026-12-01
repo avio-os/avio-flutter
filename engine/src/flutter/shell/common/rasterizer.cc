@@ -1264,6 +1264,12 @@ DrawSurfaceStatus Rasterizer::DrawToSurfaceUnsafe(
       return DrawSurfaceStatus::kRetry;
     } else if (frame_status == RasterStatus::kInvalidCompositorMaterials ||
                frame_status == RasterStatus::kInvalidWindowPreviews) {
+      // The embedder terminalizes a granted target's typed rejection when it
+      // is submitted. A refused target never reaches that callback, so its
+      // acquisition result must end the opportunity instead.
+      if (const auto refused = RefusedRootRenderTargetStatus(view_id)) {
+        return *refused;
+      }
       return DrawSurfaceStatus::kRejected;
     } else {
       FML_CHECK(frame_status == RasterStatus::kSuccess);
@@ -1283,24 +1289,8 @@ DrawSurfaceStatus Rasterizer::DrawToSurfaceUnsafe(
               return DrawSurfaceStatus::kRejected;
           }
         }
-        const auto acquisition =
-            external_view_embedder_->GetRootRenderTargetAcquisition(view_id);
-        if (acquisition.has_value()) {
-          using Acquisition = ExternalViewEmbedder::RootRenderTargetAcquisition;
-          switch (acquisition.value()) {
-            case Acquisition::kGranted:
-              break;
-            case Acquisition::kBackpressured:
-              return DrawSurfaceStatus::kTargetBackpressured;
-            case Acquisition::kWithdrawn:
-              return DrawSurfaceStatus::kTargetWithdrawn;
-            case Acquisition::kRemoved:
-              return DrawSurfaceStatus::kTargetRemoved;
-            case Acquisition::kEpochStale:
-              return DrawSurfaceStatus::kTargetEpochStale;
-            case Acquisition::kInvalid:
-              return DrawSurfaceStatus::kTargetAcquisitionInvalid;
-          }
+        if (const auto refused = RefusedRootRenderTargetStatus(view_id)) {
+          return *refused;
         }
       }
       return DrawSurfaceStatus::kSuccess;
@@ -1308,6 +1298,34 @@ DrawSurfaceStatus Rasterizer::DrawToSurfaceUnsafe(
   }
 
   return DrawSurfaceStatus::kFailed;
+}
+
+std::optional<DrawSurfaceStatus> Rasterizer::RefusedRootRenderTargetStatus(
+    int64_t view_id) const {
+  if (!external_view_embedder_) {
+    return std::nullopt;
+  }
+  const auto acquisition =
+      external_view_embedder_->GetRootRenderTargetAcquisition(view_id);
+  if (!acquisition.has_value()) {
+    return std::nullopt;
+  }
+  using Acquisition = ExternalViewEmbedder::RootRenderTargetAcquisition;
+  switch (acquisition.value()) {
+    case Acquisition::kGranted:
+      return std::nullopt;
+    case Acquisition::kBackpressured:
+      return DrawSurfaceStatus::kTargetBackpressured;
+    case Acquisition::kWithdrawn:
+      return DrawSurfaceStatus::kTargetWithdrawn;
+    case Acquisition::kRemoved:
+      return DrawSurfaceStatus::kTargetRemoved;
+    case Acquisition::kEpochStale:
+      return DrawSurfaceStatus::kTargetEpochStale;
+    case Acquisition::kInvalid:
+      return DrawSurfaceStatus::kTargetAcquisitionInvalid;
+  }
+  return std::nullopt;
 }
 
 Rasterizer::ViewRecord& Rasterizer::EnsureViewRecord(int64_t view_id) {
