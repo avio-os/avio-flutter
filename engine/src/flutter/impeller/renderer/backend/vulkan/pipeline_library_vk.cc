@@ -193,13 +193,20 @@ PipelineFuture<PipelineDescriptor> PipelineLibraryVK::GetPipeline(
       return;
     }
 
-    promise->set_value(PipelineVK::Create(
-        descriptor,                                            //
-        PipelineLibraryVK::Cast(*thiz).device_holder_.lock(),  //
-        weak_this,                                             //
-        next_key,                                              //
-        {}, origin                                             //
-        ));
+    auto& self = PipelineLibraryVK::Cast(*thiz);
+    auto pipeline = PipelineVK::Create(
+        descriptor,                  //
+        self.device_holder_.lock(),  //
+        weak_this,                   //
+        next_key,                    //
+        {}, origin                   //
+    );
+    if (pipeline && pipeline->IsValid()) {
+      // Mark dirty on completion too: an earlier async persist may have
+      // cleared cache_dirty_ while this pipeline was still compiling.
+      self.cache_dirty_.store(true, std::memory_order_release);
+    }
+    promise->set_value(std::move(pipeline));
   };
 
   if (async) {
@@ -249,14 +256,17 @@ PipelineFuture<ComputePipelineDescriptor> PipelineLibraryVK::GetPipeline(
       return;
     }
 
-    auto pipeline = PipelineLibraryVK::Cast(*self).CreateComputePipeline(
-        descriptor, next_key, origin);
+    auto& library = PipelineLibraryVK::Cast(*self);
+    auto pipeline = library.CreateComputePipeline(descriptor, next_key, origin);
     if (!pipeline) {
       promise->set_value(nullptr);
       VALIDATION_LOG << "Could not create pipeline: " << descriptor.GetLabel();
       return;
     }
 
+    if (pipeline->IsValid()) {
+      library.cache_dirty_.store(true, std::memory_order_release);
+    }
     promise->set_value(std::move(pipeline));
   };
 
@@ -293,6 +303,10 @@ void PipelineLibraryVK::DidAcquireSurfaceFrame() {
   }
 }
 
+void PipelineLibraryVK::StopAsyncPersistence() {
+  async_persist_disabled_.store(true, std::memory_order_release);
+}
+
 void PipelineLibraryVK::PersistPipelineCacheIfDirty(bool sync) {
   if (!IsValid() || !pso_cache_) {
     return;
@@ -303,6 +317,9 @@ void PipelineLibraryVK::PersistPipelineCacheIfDirty(bool sync) {
     }
     persist_scheduled_.store(false, std::memory_order_release);
     pso_cache_->PersistCacheToDisk();
+    return;
+  }
+  if (async_persist_disabled_.load(std::memory_order_acquire)) {
     return;
   }
   if (!cache_dirty_.load(std::memory_order_acquire)) {

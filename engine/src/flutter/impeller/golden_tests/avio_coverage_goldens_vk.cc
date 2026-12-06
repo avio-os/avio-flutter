@@ -760,6 +760,97 @@ TEST(AvioCoverageGoldenVKStandalone,
   }
 }
 
+TEST(AvioCoverageGoldenVKStandalone,
+     Direct1xIntegralClipRectWithFractionalRRectMatchesMsaa4) {
+  constexpr std::array policies = {AvioGoldenPolicyVK::kMsaa4,
+                                   AvioGoldenPolicyVK::kCoverage,
+                                   AvioGoldenPolicyVK::kAliased1};
+  std::array<std::shared_ptr<Context>, 3> contexts;
+  std::array<std::unique_ptr<AiksContext>, 3> renderers;
+  const fml::ScopedCleanupClosure shutdown([&] {
+    for (size_t i = 0; i < contexts.size(); i++) {
+      renderers[i].reset();
+      if (contexts[i]) {
+        contexts[i]->Shutdown();
+      }
+    }
+  });
+  for (size_t i = 0; i < policies.size(); i++) {
+    contexts[i] = MakeHeadlessGoldenContextVK(policies[i], /*use_sdfs=*/true);
+    ASSERT_TRUE(contexts[i] && contexts[i]->IsValid());
+    renderers[i] = std::make_unique<AiksContext>(
+        contexts[i], TypographerContextSkia::Make(),
+        MakeGoldenAllocatorVK(contexts[i], policies[i]));
+    ASSERT_TRUE(renderers[i]->IsValid());
+  }
+  for (float scale : {1.0f, 1.25f, 2.0f}) {
+    SCOPED_TRACE(scale);
+    const ISize size{static_cast<int>(std::ceil(160 * scale)),
+                     static_cast<int>(std::ceil(128 * scale))};
+    std::array<std::unique_ptr<Screenshot>, 3> images;
+    for (size_t policy = 0; policy < policies.size(); policy++) {
+      const bool aa = policies[policy] != AvioGoldenPolicyVK::kAliased1;
+      DisplayListBuilder builder;
+      DlPaint background;
+      background.setColor(DlColor(0xFF142030u));
+      builder.DrawRect(DlRect::MakeXYWH(0.0f, 0.0f,
+                                        static_cast<float>(size.width),
+                                        static_cast<float>(size.height)),
+                       background);
+
+      // Integral device-pixel ClipRect (in pixel coordinates).
+      builder.Save();
+      builder.ClipRect(DlRect::MakeXYWH(16.0f, 16.0f, 112.0f, 80.0f),
+                       DlClipOp::kIntersect, aa);
+      DlPaint card;
+      card.setColor(DlColor(0xFFE6C86Eu));
+      card.setAntiAlias(aa);
+      // Fractional top-left SDF rrect that crosses the integral scissor edge.
+      builder.DrawRoundRect(
+          DlRoundRect::MakeRectRadius(
+              DlRect::MakeXYWH(24.375f * scale, 22.625f * scale,
+                               118.5f * scale, 84.25f * scale),
+              14.5f * scale),
+          card);
+      builder.Restore();
+
+      // Unclipped fractional SDF rrect after Restore() confirms scissor pop.
+      DlPaint accent;
+      accent.setColor(DlColor(0xFF5FA8E8u));
+      accent.setAntiAlias(aa);
+      builder.DrawRoundRect(
+          DlRoundRect::MakeRectRadius(
+              DlRect::MakeXYWH(10.25f, 102.75f, 44.5f, 18.5f), 5.25f),
+          accent);
+
+      auto list = builder.Build();
+      ASSERT_TRUE(list);
+      if (policy == 1) {
+        auto proof = ClassifyCoverageDisplayList(
+            list,
+            renderers[1]->GetContentContext().GetCoverageClassifierStorage(),
+            Rect::MakeSize(size), 4u, /*use_sdfs=*/true);
+        ASSERT_TRUE(proof);
+        EXPECT_TRUE(proof->GetRoot().can_render_direct_1x)
+            << "integral ClipRect + SDF rrects must stay Direct1x";
+      }
+      auto texture = RenderGoldenDisplayListVK(*renderers[policy], list, size,
+                                               policies[policy]);
+      ASSERT_TRUE(texture);
+      images[policy] = ReadGoldenTextureVK(contexts[policy], texture);
+      ASSERT_TRUE(images[policy]);
+    }
+    const auto bytes = static_cast<size_t>(size.Area()) * 4u;
+    std::vector<uint8_t> edges(bytes);
+    const auto result =
+        CompareGoldenEdges(std::span(images[0]->GetBytes(), bytes),
+                           std::span(images[1]->GetBytes(), bytes),
+                           std::span(images[2]->GetBytes(), bytes), edges);
+    EXPECT_TRUE(result.Passes(false))
+        << "Direct1x integral ClipRect + fractional SDF rrect must match MSAA4";
+  }
+}
+
 std::string GoldenSceneNameVK(
     const ::testing::TestParamInfo<std::tuple<int, float, bool>>& info) {
   const auto [scene, scale, dark] = info.param;

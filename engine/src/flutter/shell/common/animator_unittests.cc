@@ -1672,11 +1672,38 @@ TEST_F(ShellTest, PerDisplayIdleNotifiesAnimatorWideOnlyWhenAllDisplaysIdle) {
     EXPECT_GT(delegate.last_deadline, fml::TimeDelta::Zero());
     delegate.on_idle = nullptr;
 
-    // Single-display continuous animation notifies inter-frame idle, whereas
-    // scheduling a second display concurrently does not.
+    // Single-display continuous animation schedules inter-frame idle
+    // asynchronously on the UI task runner, never synchronously inside Dart
+    // callbacks or Render().
+    bool sync_idle_during_frame = false;
+    delegate.on_begin_frame = [&](int64_t display_id) {
+      const int before = delegate.idle_count;
+      // Latch next frame during build like a continuous Ticker animation.
+      animator->RequestFrameForDisplay(display_id);
+      animator->Render(
+          101, std::make_unique<LayerTree>(nullptr, DlISize(10, 10)), 1);
+      sync_idle_during_frame = (delegate.idle_count != before);
+    };
     animator->RequestFrameForDisplay(1);
+    EXPECT_EQ(delegate.idle_count, 1);
+    // Firing Display 1 immediately consumes the vsync and builds a frame that
+    // latches another frame; EndFrameForDisplay must NOT invoke NotifyIdle
+    // synchronously inside Render().
+    waiter->FireDisplay(1);
+    EXPECT_FALSE(sync_idle_during_frame);
+    EXPECT_EQ(delegate.idle_count, 1);
+  });
+  // Pumping the UI task runner now delivers the posted inter-frame idle once
+  // the Dart frame has returned.
+  PostTaskSync(task_runners.GetUITaskRunner(), [&] {
     EXPECT_EQ(delegate.idle_count, 2);
+
+    // Scheduling a second display before the posted inter-frame idle task runs
+    // invalidates it so NotifyIdle does not fire while Display 2 is pending.
+    waiter->FireDisplay(1);
     animator->RequestFrameForDisplay(2);
+  });
+  PostTaskSync(task_runners.GetUITaskRunner(), [&] {
     EXPECT_EQ(delegate.idle_count, 2);
     animator.reset();
   });

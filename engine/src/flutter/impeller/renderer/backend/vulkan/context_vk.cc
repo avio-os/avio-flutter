@@ -673,11 +673,17 @@ ContextVK::GetConcurrentWorkerTaskRunner() const {
 }
 
 void ContextVK::Shutdown() {
+  if (pipeline_library_) {
+    pipeline_library_->StopAsyncPersistence();
+  }
   if (timeline_completion_) {
     timeline_completion_->StopAccepting();
   }
   if (raster_message_loop_) {
     if (!raster_message_loop_->TerminateAndJoin()) {
+      if (pipeline_library_) {
+        pipeline_library_->PersistPipelineCacheIfDirty(/*sync=*/true);
+      }
       // A native compilation callback cannot join its own loop. Its exact
       // loop is already a cold dependency of the bounded completion actor;
       // retain it until an off-worker caller can prove teardown.

@@ -2,7 +2,9 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <atomic>
 #include <chrono>
+#include <future>
 #include <thread>
 
 #include "flutter/fml/build_config.h"
@@ -276,6 +278,61 @@ TEST(PipelineCacheDataVKTest, ShutdownAndRasterFrameEndPersistDirtyCache) {
   EXPECT_FALSE(fml::FileExists(shutdown_dir.fd(), kPipelineCacheFileName));
   context2->Shutdown();
   EXPECT_TRUE(fml::FileExists(shutdown_dir.fd(), kPipelineCacheFileName));
+
+  // Verify an async pipeline compile that finishes after an earlier persist
+  // cleared cache_dirty_ re-marks the cache dirty so Shutdown persists it.
+  fml::ScopedTemporaryDirectory async_dir;
+  auto context3 =
+      MockVulkanContextBuilder()
+          .SetSettingsCallback([&](ContextVK::Settings& settings) {
+            settings.cache_directory = fml::Duplicate(async_dir.fd().get());
+            settings.pipeline_cache_access = PipelineCacheAccessVK::kReadWrite;
+          })
+          .Build();
+  ASSERT_TRUE(context3);
+  auto& library3 = PipelineLibraryVK::Cast(*context3->GetPipelineLibrary());
+  const size_t worker_count = ContextVK::ChooseThreadCountForWorkers(
+      std::thread::hardware_concurrency());
+  std::atomic<size_t> blocked_workers{0};
+  std::promise<void> release_promise;
+  std::shared_future<void> release_future = release_promise.get_future().share();
+  for (size_t i = 0; i < worker_count; ++i) {
+    context3->GetConcurrentWorkerTaskRunner()->PostTask(
+        [&blocked_workers, release_future]() {
+          blocked_workers.fetch_add(1, std::memory_order_release);
+          release_future.wait();
+        });
+  }
+  const auto barrier_deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (blocked_workers.load(std::memory_order_acquire) < worker_count &&
+         std::chrono::steady_clock::now() < barrier_deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_EQ(blocked_workers.load(std::memory_order_acquire), worker_count);
+
+  // Enqueue async compile while every worker thread is held at the barrier,
+  // then persist synchronously to clear cache_dirty_ before compilation runs.
+  auto future3 =
+      context3->GetPipelineLibrary()->GetPipeline(desc, /*async=*/true);
+  library3.PersistPipelineCacheIfDirty(/*sync=*/true);
+  ASSERT_TRUE(fml::FileExists(async_dir.fd(), kPipelineCacheFileName));
+  fml::UnlinkFile(async_dir.fd(), kPipelineCacheFileName);
+  ASSERT_FALSE(fml::FileExists(async_dir.fd(), kPipelineCacheFileName));
+
+  // Unblock workers so PipelineVK::Create completes and re-dirties the cache.
+  release_promise.set_value();
+  auto compiled = future3.Get();
+  ASSERT_TRUE(compiled && compiled->IsValid());
+
+  // Shutdown must persist again because completion set cache_dirty_.
+  context3->Shutdown();
+  EXPECT_TRUE(fml::FileExists(async_dir.fd(), kPipelineCacheFileName));
+  // Post-shutdown async persist/trim must be a safe no-op (never runs inline
+  // I/O on a terminated ConcurrentTaskRunner).
+  fml::UnlinkFile(async_dir.fd(), kPipelineCacheFileName);
+  context3->TrimIdleResourceCaches();
+  EXPECT_FALSE(fml::FileExists(async_dir.fd(), kPipelineCacheFileName));
 }
 
 using PipelineCacheDataVKPlaygroundTest = PlaygroundTest;

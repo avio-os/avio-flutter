@@ -35,6 +35,8 @@ class PipelineLibraryVK final
 
   void PersistPipelineCacheIfDirty(bool sync = false);
 
+  void StopAsyncPersistence();
+
   const std::shared_ptr<PipelineCacheVK>& GetPSOCache() const;
 
   const std::shared_ptr<fml::ConcurrentTaskRunner>& GetWorkerTaskRunner() const;
@@ -60,6 +62,7 @@ class PipelineLibraryVK final
   bool is_valid_ = false;
   std::atomic<bool> cache_dirty_{false};
   std::atomic<bool> persist_scheduled_{false};
+  std::atomic<bool> async_persist_disabled_{false};
   std::shared_ptr<PipelineCompileQueueVulkan> compile_queue_;
 
   PipelineLibraryVK(

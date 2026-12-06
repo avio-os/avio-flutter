@@ -2207,10 +2207,12 @@ shell rendered per-display frames and instead fired stop-the-world collections
 mid-frame. `Animator` now updates `dart_frame_deadline_` on per-display begins,
 tracks active or scheduled work across every registered display
 (`HasAnyDisplayFrameActiveOrScheduled`), notifies inter-frame idle when
-scheduling a display vsync only if no other display is active, and schedules a
-generation-guarded 51 ms idle notification (`SchedulePerDisplayIdleNotification`)
-on every per-display idle transition (frame completion, retained-tree exit,
-empty/cancelled/retired vsync). Covered by
+scheduling a display vsync posts a generation-guarded asynchronous UI task so
+`OnAnimatorNotifyIdle` runs after the Dart frame returns and only if no display
+is active and no other display is scheduled, and schedules a generation-guarded
+51 ms idle notification (`SchedulePerDisplayIdleNotification`) on every
+per-display idle transition (frame completion, retained-tree exit,
+empty/cancelled/retired vsync, and empty-retry `PipelineFull`). Covered by
 `ShellTest.PerDisplayIdleNotifiesAnimatorWideOnlyWhenAllDisplaysIdle`.
 
 ### Patch 73: Vulkan PSO pipeline cache persistence for offscreen embedders
@@ -2222,9 +2224,12 @@ contexts never persisted newly compiled Vulkan PSOs to disk across sessions.
 raster frame (persisting every 50 frames when dirty), `ContextVK::TrimIdleResourceCaches`
 triggers an async persist, and `ContextVK::Shutdown` synchronously persists any
 dirty cache after joining `raster_message_loop_` and before native teardown.
-`cache_dirty_` and `persist_scheduled_` are atomic so queued async tasks clear
-the dirty flag only on execution and shutdown never loses an unexecuted async
-persist. Covered by `PipelineCacheDataVKTest.ShutdownAndRasterFrameEndPersistDirtyCache`.
+`cache_dirty_`, `persist_scheduled_`, and `async_persist_disabled_` are atomic:
+async graphics and compute pipeline compile tasks also re-mark `cache_dirty_` on
+completion so an earlier persist never drops in-flight prewarm compiles, queued
+async tasks clear the dirty flag only on execution, and `ContextVK::Shutdown`
+disables further async posts before joining workers and persists synchronously.
+Covered by `PipelineCacheDataVKTest.ShutdownAndRasterFrameEndPersistDirtyCache`.
 
 ### Patch 74: BGRA8 offscreen default format for Coverage Vulkan contexts
 
@@ -2251,7 +2256,9 @@ current scissor rect now update `current_scissor_rect_` (saved/restored across
 `Save`/`Restore`) without setting `has_non_scissor_clip_` or disabling
 `can_render_direct_1x`, while `Canvas::AddRenderEntityToCurrentPass` guards its
 clear-color fold on `transform_stack_.back().num_clips == 0u`. Covered by
-`CoverageClassifier.*` and `LegacyAnalyticSource.*`.
+`CoverageClassifier.*`, `CoverageDisplayListPrepass.IntegralClipRectWithFractionalSdfRRectStaysDirect1x`,
+`LegacyAnalyticSource.*`, and
+`AvioCoverageGoldenVKStandalone.Direct1xIntegralClipRectWithFractionalRRectMatchesMsaa4`.
 
 ### Patch 76: raster-frame boundary for transient buffers, caches, and SSBO pools
 

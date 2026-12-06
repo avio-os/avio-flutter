@@ -959,26 +959,38 @@ void Animator::ScheduleDisplayVsync(DisplayFrameState& state) {
         }
       });
 
-  // Notify Dart of the remaining inter-frame budget only when no other display
-  // is active or awaiting a vsync (whose earlier unknown deadline could be
-  // delayed by an idle GC pause).
-  bool other_display_active = frame_scheduled_;
-  if (!other_display_active && &state != &default_state_) {
-    other_display_active =
-        default_state_.frame_scheduled || default_state_.frame_in_progress;
-  }
-  if (!other_display_active) {
-    for (const auto& [id, other] : display_states_) {
-      if (id != state.display_id &&
-          (other.frame_scheduled || other.frame_in_progress)) {
-        other_display_active = true;
-        break;
-      }
-    }
-  }
-  if (has_rendered_ && !other_display_active &&
-      dart_frame_deadline_ > fml::TimeDelta::Zero()) {
-    delegate_.OnAnimatorNotifyIdle(dart_frame_deadline_);
+  // Notify Dart of the remaining inter-frame budget asynchronously on the UI
+  // task runner (after the current Dart frame, post-frame callbacks, and
+  // microtasks have returned) and only if no display is active and no other
+  // display is scheduled (whose unknown deadline could be delayed by GC).
+  if (has_rendered_ && dart_frame_deadline_ > fml::TimeDelta::Zero()) {
+    const uint64_t generation = per_display_idle_generation_;
+    const int64_t scheduled_display_id = display_id;
+    task_runners_.GetUITaskRunner()->PostTask(
+        [self = weak_factory_.GetWeakPtr(), generation,
+         scheduled_display_id]() {
+          if (!self || self->per_display_idle_generation_ != generation) {
+            return;
+          }
+          if (self->frame_scheduled_ ||
+              self->default_state_.frame_in_progress ||
+              (scheduled_display_id != VsyncWaiter::kDefaultDisplayId &&
+               self->default_state_.frame_scheduled)) {
+            return;
+          }
+          for (const auto& [id, other] : self->display_states_) {
+            if (other.frame_in_progress) {
+              return;
+            }
+            if (id != scheduled_display_id && other.frame_scheduled) {
+              return;
+            }
+          }
+          if (self->has_rendered_ &&
+              self->dart_frame_deadline_ > fml::TimeDelta::Zero()) {
+            self->delegate_.OnAnimatorNotifyIdle(self->dart_frame_deadline_);
+          }
+        });
   }
 }
 
@@ -998,6 +1010,7 @@ void Animator::OnDisplayVsync(int64_t display_id,
   }
 
   state->frame_scheduled = false;
+  ++per_display_idle_generation_;
   state->frame_timings_recorder = std::move(recorder);
   const auto frame_opportunity =
       state->frame_timings_recorder->GetFrameOpportunity();
@@ -1233,11 +1246,14 @@ void Animator::BeginFrameForDisplay(DisplayFrameState& state) {
       if (!retry_targets.empty()) {
         static_cast<void>(
             RequestFrameForDisplayViews(state.display_id, retry_targets));
+      } else {
+        SchedulePerDisplayIdleNotification();
       }
       return;
     }
   }
 
+  ++per_display_idle_generation_;
   state.frame_in_progress = true;
   state.rendered_views_this_frame.clear();
   has_rendered_ = true;

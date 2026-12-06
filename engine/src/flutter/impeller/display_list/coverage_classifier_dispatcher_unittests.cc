@@ -223,5 +223,39 @@ TEST(CoverageDisplayListPrepass,
                 plan->GetRoot().can_render_direct_1x),
             LegacyAnalyticSourceRoute::kCoverageNative4);
 }
+
+TEST(CoverageDisplayListPrepass,
+     IntegralClipRectWithFractionalSdfRRectStaysDirect1x) {
+  const Rect bounds = Rect::MakeWH(160, 128);
+  flutter::DisplayListBuilder builder;
+  flutter::DlPaint background;
+  background.setColor(flutter::DlColor(0xFF142030u));
+  builder.DrawRect(flutter::DlRect::MakeXYWH(0.0f, 0.0f, 160.0f, 128.0f),
+                   background);
+  builder.Save();
+  builder.ClipRect(flutter::DlRect::MakeXYWH(16.0f, 16.0f, 112.0f, 80.0f),
+                   flutter::DlClipOp::kIntersect, true);
+  flutter::DlPaint card;
+  card.setColor(flutter::DlColor(0xFFE6C86Eu));
+  card.setAntiAlias(true);
+  builder.DrawRoundRect(
+      flutter::DlRoundRect::MakeRectRadius(
+          flutter::DlRect::MakeXYWH(24.375f, 22.625f, 118.5f, 84.25f), 14.5f),
+      card);
+  builder.Restore();
+  flutter::DlPaint accent;
+  accent.setColor(flutter::DlColor(0xFF5FA8E8u));
+  accent.setAntiAlias(true);
+  builder.DrawRoundRect(
+      flutter::DlRoundRect::MakeRectRadius(
+          flutter::DlRect::MakeXYWH(10.25f, 102.75f, 44.5f, 18.5f), 5.25f),
+      accent);
+  auto storage = std::make_shared<CoverageDisplayListPlan>(Rect{}, 4);
+  const auto plan =
+      ClassifyCoverageDisplayList(builder.Build(), storage, bounds, 4, true);
+  ASSERT_TRUE(plan);
+  EXPECT_TRUE(plan->GetRoot().can_render_direct_1x);
+  EXPECT_TRUE(plan->GetRoot().requires_legacy_sdf);
+}
 }  // namespace
 }  // namespace impeller
