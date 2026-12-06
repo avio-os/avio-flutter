@@ -75,6 +75,7 @@ void CoverageDisplayListPlan::Reset(Rect bounds, size_t bpp) {
   saved_.clear();
   reasons_ = {};
   physical_bounds_ = bounds;
+  current_scissor_rect_ = bounds;
   bytes_per_pixel_ = bpp;
   prior_fringe_bounds_ = {};
   current_scope_ = 0;
@@ -82,6 +83,7 @@ void CoverageDisplayListPlan::Reset(Rect bounds, size_t bpp) {
   live_layer_pixels_ = 0;
   peak_live_layer_bytes_ = 0;
   peak_live_layer_pixels_ = 0;
+  has_non_scissor_clip_ = false;
   overflow_ = false;
   finalized_ = false;
   scopes_.push_back({.physical_bounds = bounds});
@@ -110,7 +112,7 @@ void CoverageDisplayListPlan::Save() {
     return;
   if (!saved_.push_back({current_scope_, active_clips_.size(),
                          clip_stack_.size(), live_layer_bytes_,
-                         live_layer_pixels_}))
+                         live_layer_pixels_, current_scissor_rect_}))
     Invalidate();
 }
 void CoverageDisplayListPlan::SaveLayer(Rect bounds, bool elided, bool reads) {
@@ -154,6 +156,7 @@ void CoverageDisplayListPlan::Restore() {
   active_clips_.resize(state.active_clips);
   live_layer_bytes_ = state.live_bytes;
   live_layer_pixels_ = state.live_pixels;
+  current_scissor_rect_ = state.scissor_rect;
 }
 void CoverageDisplayListPlan::CloseClipSegments(size_t keep) {
   while (clip_stack_.size() > keep) {
@@ -234,9 +237,10 @@ void CoverageDisplayListPlan::Finalize() {
     }
   }
   // A mixed native4 painter segment never becomes direct from one safe image.
-  // Authorize a whole no-clip scope only if every real color operation has a
-  // positive source/geometry proof, including both earlier and later overlap.
-  if (scopes_.size() == 1 && clips_.empty()) {
+  // Authorize a whole scope without non-scissor clips only if every real color
+  // operation has a positive source/geometry proof, including both earlier and
+  // later overlap.
+  if (scopes_.size() == 1 && !has_non_scissor_clip_) {
     bool direct = true;
     for (size_t i = 0; i < draw_records_.size(); i++) {
       bool safe = draw_records_[i].facts.direct_1x_eligible &&
@@ -302,7 +306,16 @@ void CoverageDisplayListPlan::RecordClip(Rect bounds,
     Invalidate();
     return;
   }
-  scopes_[current_scope_].can_render_direct_1x = false;
+  const Rect next_scissor = current_scissor_rect_.IntersectionOrEmpty(bounds);
+  const bool scissor_only_direct_1x =
+      is_rect && transform.IsTranslationScaleOnly() &&
+      CanUseRectClipScissor4(bounds, operation) && !next_scissor.IsEmpty();
+  if (scissor_only_direct_1x) {
+    current_scissor_rect_ = next_scissor;
+  } else {
+    has_non_scissor_clip_ = true;
+    scopes_[current_scope_].can_render_direct_1x = false;
+  }
   if (aa && !(is_rect && CanUseRectClipScissor4(bounds, operation))) {
     if (!active_clips_.push_back(clips_.size() - 1)) {
       Invalidate();
@@ -331,7 +344,8 @@ void CoverageDisplayListPlan::RecordDraw(const CoverageDrawFacts& input) {
   auto& scope = scopes_[current_scope_];
   ++scope.draw_count;
   scope.can_render_direct_1x &=
-      facts.direct_1x_eligible && clips_.empty() && !facts.reads_destination;
+      facts.direct_1x_eligible && !has_non_scissor_clip_ &&
+      !facts.reads_destination;
   scope.requires_legacy_sdf |= facts.uses_legacy_sdf;
   scope.reads_destination |= facts.reads_destination;
   bool needs_coverage = false;

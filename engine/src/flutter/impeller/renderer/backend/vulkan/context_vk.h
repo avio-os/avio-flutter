@@ -93,6 +93,7 @@ class ContextVK final : public Context,
     size_t pipeline_cache_max_data_bytes = kDefaultPipelineCacheMaxDataBytes;
     std::optional<TransientsPoolLimitsVK> swapchain_transients_limits;
     std::optional<AvioAntialiasingConfig> avio_antialiasing_config;
+    std::optional<PixelFormat> preferred_offscreen_format;
     bool enable_validation = false;
     bool enable_gpu_tracing = false;
     bool enable_surface_control = false;
@@ -270,6 +271,9 @@ class ContextVK final : public Context,
 
   // |Context|
   void ReleaseOrphanedTransients() override;
+
+  // |Context|
+  void NotifyRasterFrameEnd() override;
 
   /// @brief Whether the Android Surface control based swapchain should be
   ///        enabled

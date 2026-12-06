@@ -1430,12 +1430,14 @@ bool RenderToTarget(ContentContext& context,
     }
     impeller_dispatcher.SetCoverageDisplayListPlan(std::move(plan));
   }
-  context.GetTextShadowCache().MarkFrameStart();
+  if (reset_host_buffer) {
+    context.GetTextShadowCache().MarkFrameStart();
+  }
   fml::ScopedCleanupClosure cleanup([&] {
     if (reset_host_buffer) {
       context.ResetTransientsBuffers();
+      context.GetTextShadowCache().MarkFrameEnd();
     }
-    context.GetTextShadowCache().MarkFrameEnd();
   });
 
   display_list->Dispatch(impeller_dispatcher, cull_rect);

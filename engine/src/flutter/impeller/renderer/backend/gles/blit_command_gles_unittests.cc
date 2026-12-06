@@ -540,8 +540,8 @@ void CaptureBlit(GLint x0,
                  GLbitfield mask,
                  GLenum filter) {
   last_blit = {x0, y0, x1, y1, dx0, dy0, dx1, dy1};
-  EXPECT_EQ(mask, GL_COLOR_BUFFER_BIT);
-  EXPECT_EQ(filter, GL_NEAREST);
+  EXPECT_EQ(mask, static_cast<GLbitfield>(GL_COLOR_BUFFER_BIT));
+  EXPECT_EQ(filter, static_cast<GLenum>(GL_NEAREST));
 }
 }  // namespace
 

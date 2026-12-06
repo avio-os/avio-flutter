@@ -261,15 +261,20 @@ void Rasterizer::TrimIdleResourceCaches() const {
 
 void Rasterizer::EndRasterFrameResources() const {
 #if IMPELLER_SUPPORTS_RENDERING
-  // One aging epoch of the offscreen render-target cache per raster frame,
-  // after every view. Each view's Canvas and each snapshot only opens and
-  // closes a lease scope, so in a multi-view frame an entry is no longer aged
-  // out by its sibling views' replays.
+  // One aging epoch of the offscreen render-target cache, transient host
+  // buffers, and text-shadow cache per raster frame, after every view. Each
+  // view only opens and closes its own lease scope so sibling views in a
+  // multi-view frame do not evict each other's caches or rotate the 4-slot
+  // host-buffer arena multiple times per frame.
   if (surface_) {
     if (auto aiks_context = surface_->GetAiksContext()) {
-      if (const auto& cache =
-              aiks_context->GetContentContext().GetRenderTargetCache()) {
+      auto& content_context = aiks_context->GetContentContext();
+      if (const auto& cache = content_context.GetRenderTargetCache()) {
         cache->End();
+      }
+      if (external_view_embedder_) {
+        content_context.ResetTransientsBuffers();
+        content_context.GetTextShadowCache().MarkFrameEnd();
       }
     }
   }
@@ -278,7 +283,11 @@ void Rasterizer::EndRasterFrameResources() const {
   // are freed once their last GPU use has completed. The free itself is
   // asynchronous (the context's resource manager destroys the images).
   if (auto context = GetSurfaceImpellerContext()) {
+    if (external_view_embedder_) {
+      context->DisposeThreadLocalCachedResources();
+    }
     context->ReleaseOrphanedTransients();
+    context->NotifyRasterFrameEnd();
   }
 }
 
@@ -860,6 +869,13 @@ std::unique_ptr<FrameItem> Rasterizer::DrawToSurfacesUnsafe(
                                         raster_thread_merger_);
     external_view_embedder_->SetFrameOpportunity(
         frame_timings_recorder.GetFrameOpportunity());
+#if IMPELLER_SUPPORTS_RENDERING
+    if (surface_) {
+      if (auto aiks_context = surface_->GetAiksContext()) {
+        aiks_context->GetContentContext().GetTextShadowCache().MarkFrameStart();
+      }
+    }
+#endif  // IMPELLER_SUPPORTS_RENDERING
   }
 
   std::optional<fml::TimePoint> presentation_time = std::nullopt;
@@ -1223,6 +1239,12 @@ DrawSurfaceStatus Rasterizer::DrawToSurfaceUnsafe(
     }
 
     SurfaceFrame::SubmitInfo submit_info;
+    // When driving an external view embedder, Rasterizer::EndRasterFrameResources
+    // owns the single per-raster-frame host buffer reset, text-shadow cache
+    // epoch, and thread-local Vulkan pool disposal across all views.
+    if (external_view_embedder_) {
+      submit_info.frame_boundary = false;
+    }
     submit_info.avio_frame_facts = frame_facts;
     submit_info.avio_hit_regions = layer_tree.avio_hit_regions();
     submit_info.presentation_time = presentation_time;

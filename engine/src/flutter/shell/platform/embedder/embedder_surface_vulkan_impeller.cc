@@ -62,6 +62,11 @@ EmbedderSurfaceVulkanImpeller::EmbedderSurfaceVulkanImpeller(
       vulkan_dispatch_table.get_instance_proc_address;
   settings.flags = impeller_flags;
   settings.avio_antialiasing_config = avio_antialiasing_config;
+  if (avio_antialiasing_config.has_value() &&
+      avio_antialiasing_config->UsesCoverage()) {
+    settings.preferred_offscreen_format =
+        impeller::PixelFormat::kB8G8R8A8UNormInt;
+  }
   if (resource_lifecycle_config.has_value()) {
     settings.swapchain_transients_limits =
         resource_lifecycle_config->transients_pool_limits;

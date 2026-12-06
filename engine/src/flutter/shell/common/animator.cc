@@ -938,6 +938,7 @@ bool Animator::RequestFrameForDisplayInternal(int64_t display_id,
 
 void Animator::ScheduleDisplayVsync(DisplayFrameState& state) {
   state.frame_scheduled = true;
+  ++per_display_idle_generation_;
   const auto display_id = state.display_id;
   const auto display_id_str = std::to_string(display_id);
   TRACE_EVENT1("flutter", "Animator::RequestFrameForDisplay", "display_id",
@@ -957,6 +958,28 @@ void Animator::ScheduleDisplayVsync(DisplayFrameState& state) {
           self->OnDisplayVsyncCancelled(display_id, reason);
         }
       });
+
+  // Notify Dart of the remaining inter-frame budget only when no other display
+  // is active or awaiting a vsync (whose earlier unknown deadline could be
+  // delayed by an idle GC pause).
+  bool other_display_active = frame_scheduled_;
+  if (!other_display_active && &state != &default_state_) {
+    other_display_active =
+        default_state_.frame_scheduled || default_state_.frame_in_progress;
+  }
+  if (!other_display_active) {
+    for (const auto& [id, other] : display_states_) {
+      if (id != state.display_id &&
+          (other.frame_scheduled || other.frame_in_progress)) {
+        other_display_active = true;
+        break;
+      }
+    }
+  }
+  if (has_rendered_ && !other_display_active &&
+      dart_frame_deadline_ > fml::TimeDelta::Zero()) {
+    delegate_.OnAnimatorNotifyIdle(dart_frame_deadline_);
+  }
 }
 
 bool Animator::IsPerDisplayMode() const {
@@ -1002,6 +1025,7 @@ void Animator::OnDisplayVsync(int64_t display_id,
       state->frame_timings_recorder = nullptr;
       state->current_opportunity_id = std::nullopt;
       ReleaseRetiredDisplay(display_id);
+      SchedulePerDisplayIdleNotification();
       return;
     }
   }
@@ -1017,6 +1041,7 @@ void Animator::OnDisplayVsync(int64_t display_id,
       delegate_.OnAnimatorEmptyFrameForDisplay(display_id, retired_targets);
     }
     ReleaseRetiredDisplay(display_id);
+    SchedulePerDisplayIdleNotification();
     return;
   }
 
@@ -1083,6 +1108,9 @@ void Animator::OnDisplayVsync(int64_t display_id,
     }
     state->frame_timings_recorder = nullptr;
     state->current_opportunity_id = std::nullopt;
+    if (reregistered_target_ids.empty()) {
+      SchedulePerDisplayIdleNotification();
+    }
   } else {
     BeginFrameForDisplay(*state);
   }
@@ -1117,6 +1145,7 @@ void Animator::OnDisplayVsyncCancelled(
     // for another platform baton. A retired display has no demand of its own
     // to keep, so its state settles with the baton.
     ReleaseRetiredDisplay(display_id);
+    SchedulePerDisplayIdleNotification();
     return;
   }
 
@@ -1125,6 +1154,7 @@ void Animator::OnDisplayVsyncCancelled(
   state->pending_regenerate_layer_trees = false;
   state->removed_target_ids.clear();
   ReleaseRetiredDisplay(display_id);
+  SchedulePerDisplayIdleNotification();
 }
 
 std::set<int64_t> Animator::CompleteFrameOpportunity(
@@ -1151,6 +1181,7 @@ void Animator::BeginFrameForDisplay(DisplayFrameState& state) {
                display_id_str.c_str());
 
   FML_DCHECK(!state.frame_in_progress);
+  ++per_display_idle_generation_;
   EndTraceFlowIds();
   if (!state.frame_regenerate_layer_trees) {
     if (!has_rendered_ || pending_configure_serial_ != 0) {
@@ -1174,6 +1205,7 @@ void Animator::BeginFrameForDisplay(DisplayFrameState& state) {
       // the exact root-target callback. It is real produced work, not an empty
       // frame. EO3 narrows the retained-tree selection to this target set.
       state.current_frame_view_ids.clear();
+      SchedulePerDisplayIdleNotification();
       return;
     }
   }
@@ -1229,6 +1261,9 @@ void Animator::BeginFrameForDisplay(DisplayFrameState& state) {
 
   const fml::TimePoint frame_target_time =
       state.frame_timings_recorder->GetVsyncTargetTime();
+  dart_frame_deadline_ = std::max(
+      dart_frame_deadline_,
+      state.frame_timings_recorder->GetRenderDeadlineTime().ToEpochDelta());
   uint64_t frame_number = state.frame_timings_recorder->GetFrameNumber();
 
   // Notify delegate with display-scoped view set.
@@ -1312,6 +1347,8 @@ void Animator::EndFrameForDisplay(DisplayFrameState& state) {
   if (request_next_frame) {
     state.frame_scheduled = false;
     ScheduleDisplayVsync(state);
+  } else {
+    SchedulePerDisplayIdleNotification();
   }
 }
 
@@ -1363,6 +1400,41 @@ bool Animator::HasRenderableViews() const {
                      [](const auto& entry) {
                        return !entry.second.renderable_view_ids.empty();
                      });
+}
+
+bool Animator::HasAnyDisplayFrameActiveOrScheduled() const {
+  if (frame_scheduled_ || default_state_.frame_scheduled ||
+      default_state_.frame_in_progress) {
+    return true;
+  }
+  return std::any_of(display_states_.begin(), display_states_.end(),
+                     [](const auto& entry) {
+                       return entry.second.frame_scheduled ||
+                              entry.second.frame_in_progress;
+                     });
+}
+
+void Animator::SchedulePerDisplayIdleNotification() {
+  if (!has_rendered_ || HasAnyDisplayFrameActiveOrScheduled()) {
+    return;
+  }
+  const uint64_t generation = ++per_display_idle_generation_;
+  task_runners_.GetUITaskRunner()->PostDelayedTask(
+      [self = weak_factory_.GetWeakPtr(), generation]() {
+        if (!self || self->per_display_idle_generation_ != generation) {
+          return;
+        }
+        if (!self->HasAnyDisplayFrameActiveOrScheduled()) {
+          auto now =
+              fml::TimeDelta::FromMicroseconds(Dart_TimelineGetMicros());
+          if (now > self->dart_frame_deadline_) {
+            TRACE_EVENT0("flutter", "BeginFrame idle callback");
+            self->delegate_.OnAnimatorNotifyIdle(
+                now + fml::TimeDelta::FromMilliseconds(100));
+          }
+        }
+      },
+      kNotifyIdleTaskWaitTime);
 }
 
 void Animator::ScheduleMaybeClearTraceFlowIds() {

@@ -2,6 +2,9 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <chrono>
+#include <thread>
+
 #include "flutter/fml/build_config.h"
 #include "flutter/fml/file.h"
 #include "flutter/testing/testing.h"
@@ -199,6 +202,80 @@ TEST(PipelineCacheDataVKTest, RejectsNonRegularCacheEntry) {
   ASSERT_TRUE(cache_directory.is_valid());
 
   EXPECT_EQ(PipelineCacheDataRetrieve(temp_dir.fd(), {}, 1024u), nullptr);
+}
+
+TEST(PipelineCacheDataVKTest, ShutdownAndRasterFrameEndPersistDirtyCache) {
+  fml::ScopedTemporaryDirectory temp_dir;
+  auto context =
+      MockVulkanContextBuilder()
+          .SetSettingsCallback([&](ContextVK::Settings& settings) {
+            settings.cache_directory = fml::Duplicate(temp_dir.fd().get());
+            settings.pipeline_cache_access = PipelineCacheAccessVK::kReadWrite;
+          })
+          .Build();
+  ASSERT_TRUE(context);
+  ASSERT_FALSE(fml::FileExists(temp_dir.fd(), kPipelineCacheFileName));
+
+  // Mark cache dirty via a pipeline request and persist via 50 raster frames.
+  PipelineDescriptor desc;
+  desc.SetLabel("CachePersistenceTest");
+  desc.SetVertexDescriptor(std::make_shared<VertexDescriptor>());
+  auto future = context->GetPipelineLibrary()->GetPipeline(desc, /*async=*/false);
+  future.Get();
+  for (int i = 0; i < 49; ++i) {
+    context->NotifyRasterFrameEnd();
+  }
+  EXPECT_FALSE(fml::FileExists(temp_dir.fd(), kPipelineCacheFileName));
+  context->NotifyRasterFrameEnd();
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!fml::FileExists(temp_dir.fd(), kPipelineCacheFileName) &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_TRUE(fml::FileExists(temp_dir.fd(), kPipelineCacheFileName));
+  context->Shutdown();
+
+  // Verify TrimIdleResourceCaches also persists a dirty cache before 50 frames.
+  fml::ScopedTemporaryDirectory idle_dir;
+  auto context_idle =
+      MockVulkanContextBuilder()
+          .SetSettingsCallback([&](ContextVK::Settings& settings) {
+            settings.cache_directory = fml::Duplicate(idle_dir.fd().get());
+            settings.pipeline_cache_access = PipelineCacheAccessVK::kReadWrite;
+          })
+          .Build();
+  ASSERT_TRUE(context_idle);
+  auto future_idle =
+      context_idle->GetPipelineLibrary()->GetPipeline(desc, /*async=*/false);
+  future_idle.Get();
+  EXPECT_FALSE(fml::FileExists(idle_dir.fd(), kPipelineCacheFileName));
+  context_idle->TrimIdleResourceCaches();
+  const auto idle_deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!fml::FileExists(idle_dir.fd(), kPipelineCacheFileName) &&
+         std::chrono::steady_clock::now() < idle_deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_TRUE(fml::FileExists(idle_dir.fd(), kPipelineCacheFileName));
+  context_idle->Shutdown();
+
+  // Verify Shutdown also synchronously persists a dirty cache before 50 frames.
+  fml::ScopedTemporaryDirectory shutdown_dir;
+  auto context2 =
+      MockVulkanContextBuilder()
+          .SetSettingsCallback([&](ContextVK::Settings& settings) {
+            settings.cache_directory = fml::Duplicate(shutdown_dir.fd().get());
+            settings.pipeline_cache_access = PipelineCacheAccessVK::kReadWrite;
+          })
+          .Build();
+  ASSERT_TRUE(context2);
+  auto future2 =
+      context2->GetPipelineLibrary()->GetPipeline(desc, /*async=*/false);
+  future2.Get();
+  EXPECT_FALSE(fml::FileExists(shutdown_dir.fd(), kPipelineCacheFileName));
+  context2->Shutdown();
+  EXPECT_TRUE(fml::FileExists(shutdown_dir.fd(), kPipelineCacheFileName));
 }
 
 using PipelineCacheDataVKPlaygroundTest = PlaygroundTest;

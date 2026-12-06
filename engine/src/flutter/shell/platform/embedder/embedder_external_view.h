@@ -150,7 +150,8 @@ class EmbedderExternalView {
       const DlRect& render_target_bounds,
       const std::optional<DlRegion>& buffer_damage = std::nullopt,
       bool clear_surface = true,
-      int64_t flutter_view_id = 0);
+      int64_t flutter_view_id = 0,
+      bool reset_host_buffer = true);
 
   const DlRegion& GetDlRegion() const;
 

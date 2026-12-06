@@ -138,7 +138,8 @@ EmbedderExternalView::RenderResult EmbedderExternalView::Render(
     const DlRect& render_target_bounds,
     const std::optional<DlRegion>& buffer_damage,
     bool clear_surface,
-    int64_t flutter_view_id) {
+    int64_t flutter_view_id,
+    bool reset_host_buffer) {
   char view_id_string[32] = {};
   std::to_chars(view_id_string, view_id_string + 31, flutter_view_id);
   TRACE_EVENT1("flutter", "EmbedderExternalView::Render", "view_id",
@@ -226,7 +227,7 @@ EmbedderExternalView::RenderResult EmbedderExternalView::Render(
     if (honors_damage) {
       return impeller::RenderToTarget(aiks_context->GetContentContext(), target,
                                       display_list, damage_rects,
-                                      /*reset_host_buffer=*/true,
+                                      reset_host_buffer,
                                       /*is_onscreen=*/false)
                  ? RenderResult::kRenderedRequestedDamage
                  : RenderResult::kFailed;
@@ -234,7 +235,7 @@ EmbedderExternalView::RenderResult EmbedderExternalView::Render(
     return impeller::RenderToTarget(
                aiks_context->GetContentContext(), target, display_list,
                impeller::Rect::MakeSize(target.GetRenderTargetSize()),
-               /*reset_host_buffer=*/true,
+               reset_host_buffer,
                /*is_onscreen=*/false)
                ? RenderResult::kRenderedFullTarget
                : RenderResult::kFailed;

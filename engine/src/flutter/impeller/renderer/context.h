@@ -286,6 +286,11 @@ class Context {
   /// rendered. Backends without such a cache do nothing.
   virtual void ReleaseOrphanedTransients() {}
 
+  /// Notify the backend that a raster frame has finished. Embedders that do
+  /// not use a KHR swapchain rely on this boundary to drive periodic pipeline
+  /// cache persistence.
+  virtual void NotifyRasterFrameEnd() {}
+
   /// @brief Enqueue command_buffer for submission by the end of the frame.
   ///
   /// Certain backends may immediately flush the command buffer if batch

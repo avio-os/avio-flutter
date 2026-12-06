@@ -1256,5 +1256,63 @@ TEST(ContextVKTest, HashIsUniqueAcrossThreads) {
   EXPECT_NE(hash1, hash2);
 }
 
+TEST(ContextVKTest, PreferredOffscreenFormatAppliesBGRA8WhenSupported) {
+  auto supported_context =
+      MockVulkanContextBuilder()
+          .SetSettingsCallback([](ContextVK::Settings& settings) {
+            settings.preferred_offscreen_format =
+                PixelFormat::kB8G8R8A8UNormInt;
+          })
+          .SetPhysicalDeviceFormatPropertiesCallback(
+              [](VkPhysicalDevice, VkFormat format,
+                 VkFormatProperties* pFormatProperties) {
+                if (format == VK_FORMAT_R8G8B8A8_UNORM ||
+                    format == VK_FORMAT_B8G8R8A8_UNORM) {
+                  pFormatProperties->optimalTilingFeatures =
+                      static_cast<VkFormatFeatureFlags>(
+                          vk::FormatFeatureFlagBits::eColorAttachment |
+                          vk::FormatFeatureFlagBits::eSampledImage |
+                          vk::FormatFeatureFlagBits::eTransferSrc |
+                          vk::FormatFeatureFlagBits::eTransferDst);
+                } else if (format == VK_FORMAT_D24_UNORM_S8_UINT ||
+                           format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
+                           format == VK_FORMAT_S8_UINT) {
+                  pFormatProperties->optimalTilingFeatures =
+                      static_cast<VkFormatFeatureFlags>(
+                          vk::FormatFeatureFlagBits::eDepthStencilAttachment);
+                }
+              })
+          .Build();
+  ASSERT_TRUE(supported_context);
+  EXPECT_EQ(supported_context->GetCapabilities()->GetDefaultColorFormat(),
+            PixelFormat::kB8G8R8A8UNormInt);
+
+  auto fallback_context =
+      MockVulkanContextBuilder()
+          .SetSettingsCallback([](ContextVK::Settings& settings) {
+            settings.preferred_offscreen_format =
+                PixelFormat::kB8G8R8A8UNormInt;
+          })
+          .SetPhysicalDeviceFormatPropertiesCallback(
+              [](VkPhysicalDevice, VkFormat format,
+                 VkFormatProperties* pFormatProperties) {
+                if (format == VK_FORMAT_R8G8B8A8_UNORM) {
+                  pFormatProperties->optimalTilingFeatures =
+                      static_cast<VkFormatFeatureFlags>(
+                          vk::FormatFeatureFlagBits::eColorAttachment);
+                } else if (format == VK_FORMAT_D24_UNORM_S8_UINT ||
+                           format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
+                           format == VK_FORMAT_S8_UINT) {
+                  pFormatProperties->optimalTilingFeatures =
+                      static_cast<VkFormatFeatureFlags>(
+                          vk::FormatFeatureFlagBits::eDepthStencilAttachment);
+                }
+              })
+          .Build();
+  ASSERT_TRUE(fallback_context);
+  EXPECT_EQ(fallback_context->GetCapabilities()->GetDefaultColorFormat(),
+            PixelFormat::kR8G8B8A8UNormInt);
+}
+
 }  // namespace testing
 }  // namespace impeller

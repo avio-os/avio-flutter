@@ -312,6 +312,78 @@ TEST(RasterizerTest,
 }
 
 TEST(RasterizerTest,
+     MultiViewExternalViewEmbedderDefersFrameBoundaryToEndRasterFrame) {
+  std::string test_name =
+      ::testing::UnitTest::GetInstance()->current_test_info()->name();
+  ThreadHost thread_host("io.flutter.test." + test_name + ".",
+                         ThreadHost::Type::kPlatform |
+                             ThreadHost::Type::kRaster | ThreadHost::Type::kIo |
+                             ThreadHost::Type::kUi);
+  TaskRunners task_runners("test", thread_host.platform_thread->GetTaskRunner(),
+                           thread_host.raster_thread->GetTaskRunner(),
+                           thread_host.ui_thread->GetTaskRunner(),
+                           thread_host.io_thread->GetTaskRunner());
+  NiceMock<MockDelegate> delegate;
+  Settings settings;
+  ON_CALL(delegate, GetSettings()).WillByDefault(ReturnRef(settings));
+  EXPECT_CALL(delegate, GetTaskRunners())
+      .WillRepeatedly(ReturnRef(task_runners));
+  EXPECT_CALL(delegate, OnFrameRasterized(_));
+
+  auto rasterizer = std::make_unique<Rasterizer>(delegate);
+  auto surface = std::make_unique<NiceMock<MockSurface>>();
+  auto external_view_embedder =
+      std::make_shared<NiceMock<MockExternalViewEmbedder>>();
+  rasterizer->SetExternalViewEmbedder(external_view_embedder);
+
+  EXPECT_CALL(*surface, AllowsDrawingWhenGpuDisabled())
+      .WillRepeatedly(Return(true));
+  EXPECT_CALL(*surface, AcquireFrame(DlISize())).WillRepeatedly([]() {
+    SurfaceFrame::FramebufferInfo framebuffer_info;
+    framebuffer_info.supports_readback = true;
+    return std::make_unique<SurfaceFrame>(
+        nullptr, framebuffer_info,
+        [](const SurfaceFrame&, DlCanvas*) { return true; },
+        [](const SurfaceFrame&) { return true; }, DlISize(800, 600));
+  });
+  EXPECT_CALL(*surface, MakeRenderContextCurrent())
+      .WillOnce(Return(ByMove(std::make_unique<GLContextDefaultResult>(true))));
+
+  std::vector<bool> observed_frame_boundaries;
+  EXPECT_CALL(*external_view_embedder, SubmitFlutterView(_, _, _, _))
+      .Times(3)
+      .WillRepeatedly([&](int64_t, GrDirectContext*,
+                          const std::shared_ptr<impeller::AiksContext>&,
+                          std::unique_ptr<SurfaceFrame> frame) {
+        observed_frame_boundaries.push_back(frame->submit_info().frame_boundary);
+        frame->Submit();
+      });
+
+  rasterizer->Setup(std::move(surface));
+  fml::AutoResetWaitableEvent latch;
+  thread_host.raster_thread->GetTaskRunner()->PostTask([&] {
+    auto pipeline = std::make_shared<FramePipeline>(/*depth=*/10);
+    std::vector<std::unique_ptr<LayerTreeTask>> tasks;
+    for (int64_t view_id : {0, 1, 2}) {
+      tasks.push_back(std::make_unique<LayerTreeTask>(
+          view_id, std::make_unique<LayerTree>(nullptr, DlISize()),
+          kDevicePixelRatio));
+    }
+    auto item = std::make_unique<FrameItem>(std::move(tasks),
+                                            CreateFinishedBuildRecorder());
+    EXPECT_TRUE(pipeline->Produce().Complete(std::move(item)).success);
+    ON_CALL(delegate, ShouldDiscardLayerTree).WillByDefault(Return(false));
+    rasterizer->Draw(pipeline);
+    latch.Signal();
+  });
+  latch.Wait();
+  ASSERT_EQ(observed_frame_boundaries.size(), 3u);
+  EXPECT_FALSE(observed_frame_boundaries[0]);
+  EXPECT_FALSE(observed_frame_boundaries[1]);
+  EXPECT_FALSE(observed_frame_boundaries[2]);
+}
+
+TEST(RasterizerTest,
      EmptyRootSkipsSurfaceAndTargetThenContentAcquiresNormally) {
   ThreadHost threads("avio.empty",
                      ThreadHost::Type::kPlatform | ThreadHost::Type::kRaster |

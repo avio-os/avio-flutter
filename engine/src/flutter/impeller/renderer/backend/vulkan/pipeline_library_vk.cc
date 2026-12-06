@@ -169,7 +169,7 @@ PipelineFuture<PipelineDescriptor> PipelineLibraryVK::GetPipeline(
     return found->second;
   }
 
-  cache_dirty_ = true;
+  cache_dirty_.store(true, std::memory_order_release);
   if (!IsValid()) {
     return {
         descriptor,
@@ -222,7 +222,7 @@ PipelineFuture<ComputePipelineDescriptor> PipelineLibraryVK::GetPipeline(
     return found->second;
   }
 
-  cache_dirty_ = true;
+  cache_dirty_.store(true, std::memory_order_release);
   if (!IsValid()) {
     return {
         descriptor,
@@ -287,24 +287,49 @@ void PipelineLibraryVK::RemovePipelinesWithEntryPoint(
 }
 
 void PipelineLibraryVK::DidAcquireSurfaceFrame() {
-  if (++frames_acquired_ == 50u) {
-    if (cache_dirty_) {
-      cache_dirty_ = false;
-      PersistPipelineCacheToDisk();
-    }
-    frames_acquired_ = 0;
+  if (++frames_acquired_ >= 50u) {
+    PersistPipelineCacheIfDirty(/*sync=*/false);
+    frames_acquired_ = 0u;
   }
 }
 
+void PipelineLibraryVK::PersistPipelineCacheIfDirty(bool sync) {
+  if (!IsValid() || !pso_cache_) {
+    return;
+  }
+  if (sync) {
+    if (!cache_dirty_.exchange(false, std::memory_order_acq_rel)) {
+      return;
+    }
+    persist_scheduled_.store(false, std::memory_order_release);
+    pso_cache_->PersistCacheToDisk();
+    return;
+  }
+  if (!cache_dirty_.load(std::memory_order_acquire)) {
+    return;
+  }
+  if (persist_scheduled_.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+  PersistPipelineCacheToDisk();
+}
+
 void PipelineLibraryVK::PersistPipelineCacheToDisk() {
-  worker_task_runner_->PostTask(
-      [weak_cache = decltype(pso_cache_)::weak_type(pso_cache_)]() {
-        auto cache = weak_cache.lock();
-        if (!cache) {
-          return;
-        }
-        cache->PersistCacheToDisk();
-      });
+  auto weak_this = weak_from_this();
+  worker_task_runner_->PostTask([weak_this]() {
+    auto library = weak_this.lock();
+    if (!library) {
+      return;
+    }
+    auto& self = PipelineLibraryVK::Cast(*library);
+    self.persist_scheduled_.store(false, std::memory_order_release);
+    if (!self.cache_dirty_.exchange(false, std::memory_order_acq_rel)) {
+      return;
+    }
+    if (self.pso_cache_) {
+      self.pso_cache_->PersistCacheToDisk();
+    }
+  });
 }
 
 const std::shared_ptr<PipelineCacheVK>& PipelineLibraryVK::GetPSOCache() const {

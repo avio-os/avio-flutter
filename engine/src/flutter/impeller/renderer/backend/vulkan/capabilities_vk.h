@@ -303,6 +303,8 @@ class CapabilitiesVK final : public Capabilities,
 
   void SetOffscreenFormat(PixelFormat pixel_format) const;
 
+  bool SupportsOffscreenColorFormat(PixelFormat pixel_format) const;
+
   // |Capabilities|
   bool SupportsOffscreenMSAA() const override;
 

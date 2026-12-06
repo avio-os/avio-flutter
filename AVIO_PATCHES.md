@@ -2196,3 +2196,76 @@ uses the evaluated snapshot's actual physical extent once; its transform still
 places the output. A linked GLES contract covers translated cropped snapshots
 with exact and pooled physical extents. Real GPU effect and installed desktop
 acceptance remain separate from this coordinate test.
+
+### Patch 72: animator-wide Dart idle notification for per-display frames
+
+In per-display vsync mode (`BeginFrameForDisplay` / `EndFrameForDisplay`), the
+legacy `NotifyIdle` path never ran: `dart_frame_deadline_` was never updated
+from per-display deadlines and `ScheduleMaybeClearTraceFlowIds` never armed a
+post-frame idle notification, so Dart's VM GC received no idle hints while the
+shell rendered per-display frames and instead fired stop-the-world collections
+mid-frame. `Animator` now updates `dart_frame_deadline_` on per-display begins,
+tracks active or scheduled work across every registered display
+(`HasAnyDisplayFrameActiveOrScheduled`), notifies inter-frame idle when
+scheduling a display vsync only if no other display is active, and schedules a
+generation-guarded 51 ms idle notification (`SchedulePerDisplayIdleNotification`)
+on every per-display idle transition (frame completion, retained-tree exit,
+empty/cancelled/retired vsync). Covered by
+`ShellTest.PerDisplayIdleNotifiesAnimatorWideOnlyWhenAllDisplaysIdle`.
+
+### Patch 73: Vulkan PSO pipeline cache persistence for offscreen embedders
+
+`PipelineLibraryVK::DidAcquireSurfaceFrame` was only invoked from
+`SurfaceVK::AcquireNextSurface` (WSI swapchains), so Avio's DMA-BUF embedder
+contexts never persisted newly compiled Vulkan PSOs to disk across sessions.
+`Context::NotifyRasterFrameEnd` now advances `DidAcquireSurfaceFrame` once per
+raster frame (persisting every 50 frames when dirty), `ContextVK::TrimIdleResourceCaches`
+triggers an async persist, and `ContextVK::Shutdown` synchronously persists any
+dirty cache after joining `raster_message_loop_` and before native teardown.
+`cache_dirty_` and `persist_scheduled_` are atomic so queued async tasks clear
+the dirty flag only on execution and shutdown never loses an unexecuted async
+persist. Covered by `PipelineCacheDataVKTest.ShutdownAndRasterFrameEndPersistDirtyCache`.
+
+### Patch 74: BGRA8 offscreen default format for Coverage Vulkan contexts
+
+Under Avio's Coverage antialiasing policy on Linux, DMA-BUF root targets are
+`BGRA8888`, while Impeller's default Vulkan offscreen color format stayed
+`RGBA8888`, forcing `CoverageTiledRenderPass::CopyTile` to take a shader
+swizzle render pass instead of a raw blit copy on every tile. `CapabilitiesVK`
+now exposes `SupportsOffscreenColorFormat`, `ContextVK::Settings` accepts
+`preferred_offscreen_format` (applied before `SupportsAvioContinuousCoverageResources`),
+and `EmbedderSurfaceVulkanImpeller` requests `PixelFormat::kB8G8R8A8UNormInt`
+when `avio_antialiasing_config->UsesCoverage()`. Verified by
+`ContextVKTest.PreferredOffscreenFormatAppliesBGRA8WhenSupported`,
+`ContextVKTest.PreferredOffscreenFormatKeepsDefaultWhenUnsupported`, and
+`ImageEncodingImpellerTest.RawRgbaEncodingSwizzlesBGRA8888ToRGBAOrder`.
+
+### Patch 75: keep Direct1x coverage scope through scissor-only integral ClipRects
+
+`CoverageDisplayListPlan::RecordClip` previously set `can_render_direct_1x =
+false` unconditionally for every clip, forcing simple integral `ClipRect`
+subtrees (such as widget `ClipRect` bounds) off `Direct1x` into tiled 4x MSAA
+color islands. Axis-aligned translation/scale-only integral `ClipRect`s that
+satisfy `CanUseRectClipScissor4` and produce a non-empty intersection with the
+current scissor rect now update `current_scissor_rect_` (saved/restored across
+`Save`/`Restore`) without setting `has_non_scissor_clip_` or disabling
+`can_render_direct_1x`, while `Canvas::AddRenderEntityToCurrentPass` guards its
+clear-color fold on `transform_stack_.back().num_clips == 0u`. Covered by
+`CoverageClassifier.*` and `LegacyAnalyticSource.*`.
+
+### Patch 76: raster-frame boundary for transient buffers, caches, and SSBO pools
+
+In multi-view external-view-embedder frames (Avio's shell renders output,
+overlay, and per-window chrome views within one raster frame), every view
+previously reset Impeller's 4-slot transient `HostBuffer` arena, advanced
+`TextShadowCache`, and disposed thread-local Vulkan command/descriptor pools
+per view instead of once per raster frame. `Rasterizer` now calls
+`TextShadowCache::MarkFrameStart()` once per multi-view raster frame, passes
+`submit_info.frame_boundary = false` to `SubmitFlutterView`, and runs
+`ResetTransientsBuffers()`, `TextShadowCache::MarkFrameEnd()`, and
+`DisposeThreadLocalCachedResources()` once in `EndRasterFrameResources()`.
+`EmbedderExternalView::Render` and `EmbedderExternalViewEmbedder` honor
+`frame_boundary` / `reset_host_buffer`, and `DescriptorPoolVK` raises the
+per-pool `storage_bindings` pool size from 32 to 512 to avoid mid-frame
+descriptor pool exhaustion under heavy SSBO usage. Covered by
+`RasterizerTest.MultiViewExternalViewEmbedderDefersFrameBoundaryToEndRasterFrame`.

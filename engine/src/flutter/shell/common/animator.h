@@ -353,6 +353,8 @@ class Animator final {
   int64_t GetDisplayForView(int64_t view_id) const;
 
   bool HasRenderableViews() const;
+  bool HasAnyDisplayFrameActiveOrScheduled() const;
+  void SchedulePerDisplayIdleNotification();
 
   /// Updates display ownership and returns whether the view is renderable on
   /// a currently registered display after the update.
@@ -366,6 +368,7 @@ class Animator final {
   std::unordered_map<int64_t, std::unique_ptr<LayerTreeTask>>
       layer_trees_tasks_;
   uint64_t frame_request_number_ = 1;
+  uint64_t per_display_idle_generation_ = 0;
   fml::TimeDelta dart_frame_deadline_;
   std::shared_ptr<FramePipeline> layer_tree_pipeline_;
   fml::Semaphore pending_frame_semaphore_;

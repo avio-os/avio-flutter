@@ -385,6 +385,11 @@ void ContextVK::Setup(Settings settings) {
     VALIDATION_LOG << "Capabilities could not be updated.";
     return;
   }
+  if (settings.preferred_offscreen_format.has_value() &&
+      caps->SupportsOffscreenColorFormat(
+          *settings.preferred_offscreen_format)) {
+    caps->SetOffscreenFormat(*settings.preferred_offscreen_format);
+  }
   if (avio_antialiasing_config_.UsesCoverage() &&
       !caps->SupportsAvioCoverageResources()) {
     VALIDATION_LOG
@@ -684,6 +689,9 @@ void ContextVK::Shutdown() {
     }
     raster_message_loop_.reset();
   }
+  if (pipeline_library_) {
+    pipeline_library_->PersistPipelineCacheIfDirty(/*sync=*/true);
+  }
   ShutdownNativeCompletion();
   // There are multiple objects, for example |CommandPoolVK|, that in their
   // destructors make a strong reference to |ContextVK|. Resetting these shared
@@ -883,6 +891,9 @@ void ContextVK::DisposeThreadLocalCachedResources() {
 }
 
 ResourceCacheTrimResult ContextVK::TrimIdleResourceCaches() {
+  if (pipeline_library_) {
+    pipeline_library_->PersistPipelineCacheIfDirty(/*sync=*/false);
+  }
   if (!swapchain_transients_pool_) {
     return {};
   }
@@ -901,6 +912,12 @@ void ContextVK::ReleaseOrphanedTransients() {
     return;
   }
   swapchain_transients_pool_->ReleaseOrphans();
+}
+
+void ContextVK::NotifyRasterFrameEnd() {
+  if (pipeline_library_) {
+    pipeline_library_->DidAcquireSurfaceFrame();
+  }
 }
 
 const std::shared_ptr<YUVConversionLibraryVK>&

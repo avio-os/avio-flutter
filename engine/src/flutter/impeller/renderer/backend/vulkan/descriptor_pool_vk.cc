@@ -22,8 +22,8 @@ static const constexpr DescriptorPoolSize kDefaultBindingSize =
     DescriptorPoolSize{
         .buffer_bindings = 512u,   // Buffer Bindings
         .texture_bindings = 256u,  // Texture Bindings
-        .storage_bindings = 32,
-        .subpass_bindings = 4u  // Subpass Bindings
+        .storage_bindings = 512u,  // Storage Bindings
+        .subpass_bindings = 4u     // Subpass Bindings
     };
 
 DescriptorPoolVK::DescriptorPoolVK(std::weak_ptr<const ContextVK> context)

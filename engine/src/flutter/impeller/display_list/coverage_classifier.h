@@ -185,6 +185,7 @@ class CoverageDisplayListPlan {
     size_t clip_stack;
     uint64_t live_bytes;
     uint64_t live_pixels;
+    Rect scissor_rect;
   };
   void Reason(AvioCoverageReason reason, Rect bounds);
   void CloseClipSegments(size_t keep);
@@ -204,6 +205,7 @@ class CoverageDisplayListPlan {
   CoverageFixedVector<SavedState, 512> saved_;
   std::array<AvioCoverageReasonUsage, 32> reasons_ = {};
   Rect physical_bounds_;
+  Rect current_scissor_rect_;
   Rect prior_fringe_bounds_;
   size_t bytes_per_pixel_;
   size_t current_scope_ = 0;
@@ -211,6 +213,7 @@ class CoverageDisplayListPlan {
   uint64_t live_layer_pixels_ = 0;
   uint64_t peak_live_layer_bytes_ = 0;
   uint64_t peak_live_layer_pixels_ = 0;
+  bool has_non_scissor_clip_ = false;
   bool overflow_ = false;
   bool finalized_ = false;
 };

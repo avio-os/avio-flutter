@@ -631,6 +631,24 @@ void CapabilitiesVK::SetOffscreenFormat(PixelFormat pixel_format) const {
   default_color_format_ = pixel_format;
 }
 
+bool CapabilitiesVK::SupportsOffscreenColorFormat(
+    PixelFormat pixel_format) const {
+  if (!physical_device_) {
+    return false;
+  }
+  const vk::Format vk_format = ToVKImageFormat(pixel_format);
+  if (vk_format == vk::Format::eUndefined) {
+    return false;
+  }
+  const auto props = physical_device_.getFormatProperties(vk_format);
+  constexpr vk::FormatFeatureFlags required =
+      vk::FormatFeatureFlagBits::eColorAttachment |
+      vk::FormatFeatureFlagBits::eSampledImage |
+      vk::FormatFeatureFlagBits::eTransferSrc |
+      vk::FormatFeatureFlagBits::eTransferDst;
+  return (props.optimalTilingFeatures & required) == required;
+}
+
 bool CapabilitiesVK::SetPhysicalDevice(
     const vk::PhysicalDevice& device,
     const PhysicalDeviceFeatures& enabled_features) {

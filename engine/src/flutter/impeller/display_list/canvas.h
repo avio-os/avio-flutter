@@ -175,6 +175,10 @@ class Canvas {
   void SetBackdropData(std::unordered_map<int64_t, BackdropData> backdrop_data,
                        size_t backdrop_count);
 
+  const std::unordered_map<int64_t, BackdropData>& GetBackdropData() const {
+    return backdrop_data_;
+  }
+
   /// @brief Return the culling bounds of the current render target, or nullopt
   ///        if there is no coverage.
   std::optional<Rect> GetLocalCoverageLimit();

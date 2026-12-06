@@ -876,9 +876,9 @@ class LayerBuilder {
 
   /// Renders all layers with Flutter contents to their respective render
   /// targets.
-  void Render(int64_t flutter_view_id) {
+  void Render(int64_t flutter_view_id, bool frame_boundary = true) {
     // Find the last layer that has Flutter contents.  The frame boundary flag
-    // will be set for this layer.
+    // will be set for this layer when this view ends the raster frame.
     auto last_flutter_layer_rev_iter =
         std::find_if(layers_.rbegin(), layers_.rend(),
                      [](const Layer& l) { return l.has_flutter_contents(); });
@@ -888,9 +888,10 @@ class LayerBuilder {
     auto last_flutter_layer_iter = last_flutter_layer_rev_iter.base() - 1;
 
     for (auto iter = layers_.begin(); iter != layers_.end(); iter++) {
-      bool frame_boundary = iter == last_flutter_layer_iter;
+      bool layer_frame_boundary =
+          frame_boundary && (iter == last_flutter_layer_iter);
       if (iter->has_flutter_contents()) {
-        iter->RenderFlutterContents(frame_boundary, flutter_view_id);
+        iter->RenderFlutterContents(layer_frame_boundary, flutter_view_id);
       }
     }
   }
@@ -1046,9 +1047,10 @@ void EmbedderExternalViewEmbedder::SubmitGenericFlutterView(
   }
 #endif  // !SLIMPELLER
 
-  builder.Render(flutter_view_id);
+  const auto& submit_info = frame->submit_info();
+  builder.Render(flutter_view_id, submit_info.frame_boundary);
 
-  if (aiks_context) {
+  if (aiks_context && submit_info.frame_boundary) {
     aiks_context->GetContext()->DisposeThreadLocalCachedResources();
   }
 
@@ -1058,7 +1060,6 @@ void EmbedderExternalViewEmbedder::SubmitGenericFlutterView(
   }
 #endif  // !SLIMPELLER
 
-  const auto& submit_info = frame->submit_info();
   const uint64_t presentation_time =
       submit_info.presentation_time.has_value()
           ? submit_info.presentation_time->ToEpochDelta().ToNanoseconds()
@@ -1337,7 +1338,8 @@ void EmbedderExternalViewEmbedder::SubmitRootRenderTarget(
   std::optional<DlRegion> rastered_damage = submit_info.buffer_damage;
   const auto render_bounds = DlRect::MakeSize(descriptor.surface_size);
   switch (root_view->Render(*render_target, render_bounds, rastered_damage,
-                            true, flutter_view_id)) {
+                            true, flutter_view_id,
+                            submit_info.frame_boundary)) {
     case EmbedderExternalView::RenderResult::kAllocationFailedBeforeSubmit:
       deferred_cleanup_render_targets.clear();
       CompleteRootRenderTarget(
@@ -1384,7 +1386,7 @@ void EmbedderExternalViewEmbedder::SubmitRootRenderTarget(
       PaintCoverageForFrame(*root_view, submit_info.avio_compositor_materials),
       rastered_damage);
 
-  if (aiks_context) {
+  if (aiks_context && submit_info.frame_boundary) {
     aiks_context->GetContext()->DisposeThreadLocalCachedResources();
   }
 

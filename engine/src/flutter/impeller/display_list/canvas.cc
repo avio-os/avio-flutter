@@ -3286,7 +3286,8 @@ void Canvas::AddRenderEntityToCurrentPass(
   // with the current backdrop.
   if (render_passes_.back().IsApplyingClearColor() && !continuous_geometry &&
       !transform_stack_.back().continuous_clip &&
-      !transform_stack_.back().sample4_clip) {
+      !transform_stack_.back().sample4_clip &&
+      transform_stack_.back().num_clips == 0u) {
     auto texture = render_passes_.back().GetInlinePassContext()->GetTexture();
     if (!texture) {
       rendering_failed_ = true;

@@ -72,6 +72,13 @@ TEST(LegacyAnalyticSource, ActualScopeProofChangesTargetWithoutLosingSource) {
   plan.RecordDraw(sdf);
   EXPECT_EQ(SelectLegacyAnalyticSourceRoute(
                 config, true, true, plan.GetRoot().can_render_direct_1x),
+            LegacyAnalyticSourceRoute::kCoverageDirect1x);
+  plan.Reset(bounds, 4);
+  plan.RecordClip(Rect::MakeLTRB(10.25, 10, 90, 70), Matrix{},
+                  ClipOperation::kIntersect, true, true);
+  plan.RecordDraw(sdf);
+  EXPECT_EQ(SelectLegacyAnalyticSourceRoute(
+                config, true, true, plan.GetRoot().can_render_direct_1x),
             LegacyAnalyticSourceRoute::kCoverageNative4);
 }
 

@@ -1589,6 +1589,99 @@ TEST_F(ShellTest, MixedVisibilityKeepsGlobalAndDisplayTargetsSeparate) {
   });
 }
 
+TEST_F(ShellTest, PerDisplayIdleNotifiesAnimatorWideOnlyWhenAllDisplaysIdle) {
+  class PerDisplayIdleDelegate final : public FakeAnimatorDelegate {
+   public:
+    void OnAnimatorBeginFrameForDisplay(fml::TimePoint,
+                                        uint64_t,
+                                        int64_t display_id,
+                                        const std::set<int64_t>&) override {
+      if (on_begin_frame) {
+        on_begin_frame(display_id);
+      }
+    }
+    void OnAnimatorNotifyIdle(fml::TimeDelta deadline) override {
+      idle_count++;
+      last_deadline = deadline;
+      if (on_idle) {
+        on_idle();
+      }
+    }
+    std::function<void(int64_t)> on_begin_frame;
+    std::function<void()> on_idle;
+    int idle_count = 0;
+    fml::TimeDelta last_deadline;
+  } delegate;
+
+  TaskRunners task_runners = {"test", CreateNewThread(), CreateNewThread(),
+                              CreateNewThread(), CreateNewThread()};
+  std::unique_ptr<Animator> animator;
+  ManualDisplayVsyncWaiter* waiter = nullptr;
+
+  PostTaskSync(task_runners.GetUITaskRunner(), [&] {
+    auto owned_waiter =
+        std::make_unique<ManualDisplayVsyncWaiter>(task_runners);
+    waiter = owned_waiter.get();
+    animator = std::make_unique<Animator>(delegate, task_runners,
+                                          std::move(owned_waiter));
+    animator->AddDisplay(1, 60);
+    animator->AddDisplay(2, 120);
+    EXPECT_TRUE(animator->RegisterInitialViewDisplay(101, 1));
+    EXPECT_TRUE(animator->RegisterInitialViewDisplay(102, 2));
+
+    delegate.on_begin_frame = [&](int64_t display_id) {
+      const int64_t view_id = display_id == 1 ? 101 : 102;
+      animator->Render(
+          view_id, std::make_unique<LayerTree>(nullptr, DlISize(10, 10)), 1);
+    };
+    EXPECT_CALL(delegate, OnAnimatorDraw)
+        .WillRepeatedly([](auto pipeline) {
+          EXPECT_EQ(pipeline->Consume([](std::unique_ptr<FrameItem>) {}),
+                    PipelineConsumeResult::Done);
+        });
+    EXPECT_CALL(delegate, OnAnimatorUpdateLatestFrameTargetTime)
+        .Times(::testing::AnyNumber());
+
+    // Schedule both displays so Display 2 remains pending when Display 1 ends.
+    animator->RequestFrameForDisplay(1);
+    animator->RequestFrameForDisplay(2);
+  });
+
+  // Fire Display 1 while Display 2 is still awaiting vsync. Neither immediate
+  // inter-frame idle nor delayed post-frame idle may fire while Display 2 is
+  // active.
+  PostTaskSync(task_runners.GetUITaskRunner(),
+               [waiter] { waiter->FireDisplay(1); });
+  fml::AutoResetWaitableEvent post_d1_wait;
+  task_runners.GetUITaskRunner()->PostDelayedTask(
+      [&] { post_d1_wait.Signal(); }, fml::TimeDelta::FromMilliseconds(80));
+  post_d1_wait.Wait();
+  PostTaskSync(task_runners.GetUITaskRunner(),
+               [&] { EXPECT_EQ(delegate.idle_count, 0); });
+
+  // Now complete Display 2 so all displays are idle; the animator-wide 51ms
+  // idle notification must fire once.
+  fml::AutoResetWaitableEvent idle_latch;
+  PostTaskSync(task_runners.GetUITaskRunner(), [&] {
+    delegate.on_idle = [&] { idle_latch.Signal(); };
+    waiter->FireDisplay(2);
+  });
+  ASSERT_FALSE(idle_latch.WaitWithTimeout(fml::TimeDelta::FromSeconds(2)));
+  PostTaskSync(task_runners.GetUITaskRunner(), [&] {
+    EXPECT_EQ(delegate.idle_count, 1);
+    EXPECT_GT(delegate.last_deadline, fml::TimeDelta::Zero());
+    delegate.on_idle = nullptr;
+
+    // Single-display continuous animation notifies inter-frame idle, whereas
+    // scheduling a second display concurrently does not.
+    animator->RequestFrameForDisplay(1);
+    EXPECT_EQ(delegate.idle_count, 2);
+    animator->RequestFrameForDisplay(2);
+    EXPECT_EQ(delegate.idle_count, 2);
+    animator.reset();
+  });
+}
+
 }  // namespace testing
 }  // namespace flutter
 

@@ -717,6 +717,43 @@ TEST(ImageEncodingImpellerTest, PngEncodingBGRA10XR) {
   EXPECT_EQ(pixels.value()[middle], 0xffff0000);
 }
 
+TEST(ImageEncodingImpellerTest, RawRgbaEncodingSwizzlesBGRA8888ToRGBAOrder) {
+  const SkImageInfo info =
+      SkImageInfo::Make(2, 1, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+  auto surface = SkSurfaces::Raster(info);
+  ASSERT_TRUE(surface);
+  SkPixmap pixmap;
+  ASSERT_TRUE(surface->peekPixels(&pixmap));
+  auto* dst = static_cast<uint8_t*>(pixmap.writable_addr());
+  // BGRA8888 memory order: [B, G, R, A].
+  dst[0] = 0x11;
+  dst[1] = 0x22;
+  dst[2] = 0x33;
+  dst[3] = 0xFF;
+  dst[4] = 0x44;
+  dst[5] = 0x55;
+  dst[6] = 0x66;
+  dst[7] = 0x80;
+
+  sk_sp<SkImage> image = surface->makeImageSnapshot();
+  ASSERT_TRUE(image);
+
+  fml::StatusOr<sk_sp<SkData>> rgba =
+      EncodeImage(image, ImageByteFormat::kRawRGBA);
+  ASSERT_TRUE(rgba.ok());
+  ASSERT_EQ(rgba.value()->size(), 8u);
+  const auto* out = rgba.value()->bytes();
+  // Expected RGBA8888 memory order: [R, G, B, A].
+  EXPECT_EQ(out[0], 0x33);
+  EXPECT_EQ(out[1], 0x22);
+  EXPECT_EQ(out[2], 0x11);
+  EXPECT_EQ(out[3], 0xFF);
+  EXPECT_EQ(out[4], 0x66);
+  EXPECT_EQ(out[5], 0x55);
+  EXPECT_EQ(out[6], 0x44);
+  EXPECT_EQ(out[7], 0x80);
+}
+
 #endif  // IMPELLER_SUPPORTS_RENDERING
 
 }  // namespace testing

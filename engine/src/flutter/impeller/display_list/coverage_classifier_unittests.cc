@@ -299,7 +299,52 @@ TEST(CoverageClassifier, LegacySdfRootProofCannotSurviveMixedWorkOrClip) {
       {.kind = CoverageGeometryKind::kArc, .physical_bounds = Bounds()});
   EXPECT_FALSE(plan.GetRoot().can_render_direct_1x);
   plan.Reset(Bounds(), 4);
-  plan.RecordClip(Bounds(), Matrix{}, ClipOperation::kIntersect, true, false);
+  // Pixel-aligned axis-aligned intersect clips use hardware scissor only and
+  // preserve the whole-scope direct1x proof.
+  plan.Save();
+  plan.RecordClip(Rect::MakeLTRB(10, 10, 90, 90), Matrix{},
+                  ClipOperation::kIntersect, true, false);
+  plan.RecordDraw(sdf);
+  plan.Restore();
+  EXPECT_TRUE(plan.GetRoot().can_render_direct_1x);
+  // Restoring resets the active scissor so a sibling integral clip also stays
+  // non-empty and direct1x-safe.
+  plan.Save();
+  plan.RecordClip(Rect::MakeLTRB(0, 0, 5, 5), Matrix{},
+                  ClipOperation::kIntersect, true, true);
+  plan.RecordDraw(sdf);
+  plan.Restore();
+  EXPECT_TRUE(plan.GetRoot().can_render_direct_1x);
+
+  // Fractional, rotated, difference, non-rect, or disjoint/empty clips fail
+  // closed to native4.
+  plan.Reset(Bounds(), 4);
+  plan.RecordClip(Rect::MakeLTRB(10.25, 10, 90, 90), Matrix{},
+                  ClipOperation::kIntersect, true, true);
+  plan.RecordDraw(sdf);
+  EXPECT_FALSE(plan.GetRoot().can_render_direct_1x);
+
+  plan.Reset(Bounds(), 4);
+  plan.RecordClip(Bounds(), Matrix::MakeRotationZ(Radians{kPiOver2}),
+                  ClipOperation::kIntersect, true, true);
+  plan.RecordDraw(sdf);
+  EXPECT_FALSE(plan.GetRoot().can_render_direct_1x);
+
+  plan.Reset(Bounds(), 4);
+  plan.RecordClip(Bounds(), Matrix{}, ClipOperation::kDifference, true, false);
+  plan.RecordDraw(sdf);
+  EXPECT_FALSE(plan.GetRoot().can_render_direct_1x);
+
+  plan.Reset(Bounds(), 4);
+  plan.RecordClip(Bounds(), Matrix{}, ClipOperation::kIntersect, false, true);
+  plan.RecordDraw(sdf);
+  EXPECT_FALSE(plan.GetRoot().can_render_direct_1x);
+
+  plan.Reset(Bounds(), 4);
+  plan.RecordClip(Rect::MakeLTRB(0, 0, 20, 20), Matrix{},
+                  ClipOperation::kIntersect, true, true);
+  plan.RecordClip(Rect::MakeLTRB(30, 30, 50, 50), Matrix{},
+                  ClipOperation::kIntersect, true, true);
   plan.RecordDraw(sdf);
   EXPECT_FALSE(plan.GetRoot().can_render_direct_1x);
   plan.Reset(Bounds(), 4);
