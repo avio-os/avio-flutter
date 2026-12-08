@@ -8,6 +8,7 @@
 #include "impeller/core/host_buffer.h"
 #include "impeller/playground/playground.h"
 #include "impeller/playground/playground_test.h"
+#include "impeller/renderer/testing/mocks.h"
 #include "impeller/typographer/backends/skia/text_frame_skia.h"
 #include "impeller/typographer/backends/skia/typographer_context_skia.h"
 #include "impeller/typographer/font_glyph_pair.h"
@@ -184,6 +185,29 @@ TEST_P(TypographerTest, GlyphAtlasWithOddUniqueGlyphSize) {
 
   EXPECT_EQ(atlas->GetTexture()->GetSize().width, 4096u);
   EXPECT_EQ(atlas->GetTexture()->GetSize().height, 1024u);
+}
+
+TEST_P(TypographerTest, ColorBitmapAtlasStartsAtOneMiB) {
+  auto context = TypographerContextSkia::Make();
+  auto atlas_context =
+      context->CreateGlyphAtlasContext(GlyphAtlas::Type::kColorBitmap);
+  auto data_host_buffer = HostBuffer::Create(
+      GetContext()->GetResourceAllocator(), GetContext()->GetIdleWaiter(),
+      GetContext()->GetCapabilities()->GetMinimumUniformAlignment());
+  ASSERT_TRUE(context && context->IsValid());
+  SkFont sk_font = flutter::testing::CreateTestFontOfSize(24);
+  auto blob = SkTextBlob::MakeFromString("A", sk_font);
+  ASSERT_TRUE(blob);
+  auto atlas =
+      CreateGlyphAtlas(*GetContext(), context.get(), *data_host_buffer,
+                       GlyphAtlas::Type::kColorBitmap, Matrix(), atlas_context,
+                       MakeTextFrameFromTextBlobSkia(blob));
+  ASSERT_NE(atlas, nullptr);
+  ASSERT_NE(atlas->GetTexture(), nullptr);
+  EXPECT_EQ(atlas->GetTexture()->GetSize().width, 1024u);
+  EXPECT_EQ(atlas->GetTexture()->GetSize().height, 256u);
+  EXPECT_EQ(atlas->GetTexture()->GetTextureDescriptor().GetByteSizeOfBaseMipLevel(),
+            1024u * 256u * 4u);
 }
 
 TEST_P(TypographerTest, GlyphAtlasIsRecycledIfUnchanged) {
@@ -632,6 +656,248 @@ TEST_P(TypographerTest, AlphaBitmapAtlasWithLightGlyphsSkiaBitmapIsRGBA8888) {
   SkImageInfo image_info = TypographerContextSkia::GetImageInfo(
       *atlas, Size{100, 100}, /*support_light_glyphs=*/true);
   EXPECT_EQ(image_info.colorType(), kRGBA_8888_SkColorType);
+}
+
+namespace {
+
+class HostBackedMockBuffer final : public DeviceBuffer {
+ public:
+  explicit HostBackedMockBuffer(const DeviceBufferDescriptor& desc)
+      : DeviceBuffer(desc), storage_(desc.size, 0) {}
+  bool SetLabel(std::string_view) override { return true; }
+  bool SetLabel(std::string_view, Range) override { return true; }
+  uint8_t* OnGetContents() const override {
+    return const_cast<uint8_t*>(storage_.data());
+  }
+  bool OnCopyHostBuffer(const uint8_t* source,
+                        Range source_range,
+                        size_t offset) override {
+    if (offset + source_range.length > storage_.size()) {
+      return false;
+    }
+    if (source_range.length > 0) {
+      std::memcpy(storage_.data() + offset, source + source_range.offset,
+                  source_range.length);
+    }
+    return true;
+  }
+
+ private:
+  std::vector<uint8_t> storage_;
+};
+
+class HostBackedMockTexture final : public Texture {
+ public:
+  explicit HostBackedMockTexture(const TextureDescriptor& desc)
+      : Texture(desc) {}
+  void SetLabel(std::string_view) override {}
+  void SetLabel(std::string_view, std::string_view) override {}
+  bool IsValid() const override { return true; }
+  ISize GetSize() const override { return GetTextureDescriptor().size; }
+  bool OnSetContents(const uint8_t*, size_t, size_t) override { return true; }
+  bool OnSetContents(std::shared_ptr<const fml::Mapping>, size_t) override {
+    return true;
+  }
+};
+
+class FakeVulkanTypographerContext {
+ public:
+  explicit FakeVulkanTypographerContext(ISize max_texture_size = {4096, 4096}) {
+    using ::testing::_;
+    using ::testing::NiceMock;
+    using ::testing::Return;
+    using ::testing::ReturnRef;
+
+    allocator_ = std::make_shared<NiceMock<MockAllocator>>();
+    ON_CALL(*allocator_, GetMaxTextureSizeSupported())
+        .WillByDefault(Return(max_texture_size));
+    ON_CALL(*allocator_, OnCreateBuffer(_))
+        .WillByDefault([](const DeviceBufferDescriptor& desc) {
+          return std::make_shared<HostBackedMockBuffer>(desc);
+        });
+    ON_CALL(*allocator_, OnCreateTexture(_, _))
+        .WillByDefault([](const TextureDescriptor& desc, bool) {
+          return std::make_shared<HostBackedMockTexture>(desc);
+        });
+
+    auto caps = std::make_shared<NiceMock<MockCapabilities>>();
+    ON_CALL(*caps, GetDefaultGlyphAtlasFormat())
+        .WillByDefault(Return(PixelFormat::kR8UNormInt));
+    ON_CALL(*caps, GetMinimumUniformAlignment()).WillByDefault(Return(256u));
+    ON_CALL(*caps, NeedsPartitionedHostBuffer()).WillByDefault(Return(false));
+    capabilities_ = caps;
+
+    queue_ = std::make_shared<NiceMock<MockCommandQueue>>();
+    ON_CALL(*queue_, Submit(_, _, _))
+        .WillByDefault(Return(fml::Status()));
+
+    context_ = std::make_shared<NiceMock<MockImpellerContext>>();
+    ON_CALL(*context_, IsValid()).WillByDefault(Return(true));
+    ON_CALL(*context_, GetBackendType())
+        .WillByDefault(Return(Context::BackendType::kVulkan));
+    ON_CALL(*context_, GetResourceAllocator()).WillByDefault(Return(allocator_));
+    ON_CALL(*context_, GetCapabilities()).WillByDefault(ReturnRef(capabilities_));
+    ON_CALL(*context_, GetCommandQueue()).WillByDefault(Return(queue_));
+    ON_CALL(*context_, CreateCommandBuffer()).WillByDefault([this]() {
+      auto cmd = std::make_shared<NiceMock<MockCommandBuffer>>(context_);
+      ON_CALL(*cmd, IsValid()).WillByDefault(Return(true));
+      ON_CALL(*cmd, OnCreateBlitPass()).WillByDefault([this]() {
+        auto blit = std::make_shared<NiceMock<MockBlitPass>>();
+        ON_CALL(*blit, IsValid()).WillByDefault(Return(true));
+        ON_CALL(*blit, EncodeCommands()).WillByDefault(Return(true));
+        ON_CALL(*blit, OnCopyBufferToTextureCommand(_, _, _, _, _, _, _))
+            .WillByDefault(Return(true));
+        ON_CALL(*blit, OnCopyTextureToTextureCommand(_, _, _, _, _))
+            .WillByDefault([this](std::shared_ptr<Texture> src,
+                                  std::shared_ptr<Texture> dst, IRect, IPoint,
+                                  std::string_view) {
+              // Assert AddCopy never blits mismatched widths.
+              EXPECT_EQ(src->GetSize().width, dst->GetSize().width);
+              texture_blits++;
+              return true;
+            });
+        return blit;
+      });
+      return cmd;
+    });
+
+    host_buffer_ = HostBuffer::Create(allocator_, nullptr, 256u);
+  }
+
+  Context& context() { return *context_; }
+  HostBuffer& host_buffer() { return *host_buffer_; }
+  int texture_blits = 0;
+
+ private:
+  std::shared_ptr<MockAllocator> allocator_;
+  std::shared_ptr<const Capabilities> capabilities_;
+  std::shared_ptr<MockCommandQueue> queue_;
+  std::shared_ptr<MockImpellerContext> context_;
+  std::shared_ptr<HostBuffer> host_buffer_;
+};
+
+}  // namespace
+
+TEST(TypographerTest, AlphaBitmapAtlasStaysFourMiB) {
+  FakeVulkanTypographerContext env;
+  auto typographer = TypographerContextSkia::Make();
+  auto atlas_context =
+      typographer->CreateGlyphAtlasContext(GlyphAtlas::Type::kAlphaBitmap);
+  SkFont sk_font = flutter::testing::CreateTestFontOfSize(16);
+  auto frame = MakeTextFrameFromTextBlobSkia(
+      SkTextBlob::MakeFromString("Hello Avio", sk_font));
+  auto atlas = CreateGlyphAtlas(env.context(), typographer.get(),
+                                env.host_buffer(), GlyphAtlas::Type::kAlphaBitmap,
+                                Matrix(), atlas_context, frame);
+  ASSERT_NE(atlas, nullptr);
+  ASSERT_NE(atlas->GetTexture(), nullptr);
+  EXPECT_EQ(atlas->GetTexture()->GetSize(), ISize(4096, 1024));
+}
+
+TEST(TypographerTest, ColorBitmapAtlasCollectsDeadGlyphsAtFourMiBCap) {
+  FakeVulkanTypographerContext env;
+  auto typographer = TypographerContextSkia::Make();
+  auto atlas_context =
+      typographer->CreateGlyphAtlasContext(GlyphAtlas::Type::kColorBitmap);
+  SkFont sk_font = flutter::testing::CreateTestFontOfSize(220);
+  const char* letters =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz";
+
+  // Feed distinct huge glyphs one frame at a time so previous glyphs become
+  // dead. The atlas grows 256 -> 512 -> 1024 (4 MiB), then GCs at 1024 back
+  // down to 256 rows instead of growing to 2048 (8 MiB).
+  bool saw_1024 = false;
+  bool saw_gc_shrink = false;
+  size_t prev_gen = 0;
+  for (size_t i = 0; letters[i] != '\0'; ++i) {
+    std::string ch(1, letters[i]);
+    auto frame = MakeTextFrameFromTextBlobSkia(
+        SkTextBlob::MakeFromString(ch.c_str(), sk_font));
+    auto atlas = CreateGlyphAtlas(env.context(), typographer.get(),
+                                  env.host_buffer(),
+                                  GlyphAtlas::Type::kColorBitmap, Matrix(),
+                                  atlas_context, frame);
+    ASSERT_NE(atlas, nullptr);
+    const ISize sz = atlas->GetTexture()->GetSize();
+    EXPECT_EQ(sz.width, 1024);
+    EXPECT_LE(sz.height, 1024);
+    if (sz.height == 1024) {
+      saw_1024 = true;
+    }
+    if (saw_1024 && atlas->GetAtlasGeneration() > prev_gen && sz.height < 1024) {
+      saw_gc_shrink = true;
+      break;
+    }
+    prev_gen = atlas->GetAtlasGeneration();
+  }
+  EXPECT_TRUE(saw_1024);
+  EXPECT_TRUE(saw_gc_shrink);
+}
+
+TEST(TypographerTest, ColorBitmapAtlasLargeLiveSetAppliesGcHysteresis) {
+  FakeVulkanTypographerContext env;
+  auto typographer = TypographerContextSkia::Make();
+  auto atlas_context =
+      typographer->CreateGlyphAtlasContext(GlyphAtlas::Type::kColorBitmap);
+  SkFont sk_font = flutter::testing::CreateTestFontOfSize(260);
+
+  // Build one live frame containing enough large glyphs to exceed 1024x1024.
+  auto live_frame = MakeTextFrameFromTextBlobSkia(SkTextBlob::MakeFromString(
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz",
+      sk_font));
+  auto atlas1 = CreateGlyphAtlas(env.context(), typographer.get(),
+                                 env.host_buffer(),
+                                 GlyphAtlas::Type::kColorBitmap, Matrix(),
+                                 atlas_context, live_frame);
+  ASSERT_NE(atlas1, nullptr);
+  ASSERT_GT(atlas1->GetTexture()->GetSize().height, 1024);
+  const size_t gen_after_large = atlas1->GetAtlasGeneration();
+  const int64_t height_after_large = atlas1->GetTexture()->GetSize().height;
+
+  // Adding one more glyph on the next frame must NOT thrash full GC on every
+  // miss: hysteresis keeps the same generation while appending or growing
+  // below the doubled threshold.
+  auto extra_frame = MakeTextFrameFromTextBlobSkia(
+      SkTextBlob::MakeFromString("!", sk_font));
+  auto atlas2 = CreateGlyphAtlas(
+      env.context(), typographer.get(), env.host_buffer(),
+      GlyphAtlas::Type::kColorBitmap, Matrix(), atlas_context,
+      {live_frame, extra_frame}, {GlyphProperties{}, GlyphProperties{}});
+  ASSERT_NE(atlas2, nullptr);
+  EXPECT_EQ(atlas2->GetAtlasGeneration(), gen_after_large);
+  EXPECT_GE(atlas2->GetTexture()->GetSize().height, height_after_large);
+}
+
+TEST(TypographerTest, ColorBitmapAtlasWidensCleanlyForOversizedGlyph) {
+  FakeVulkanTypographerContext env;
+  auto typographer = TypographerContextSkia::Make();
+  auto atlas_context =
+      typographer->CreateGlyphAtlasContext(GlyphAtlas::Type::kColorBitmap);
+
+  // First populate a normal 1024x256 color atlas.
+  SkFont small_font = flutter::testing::CreateTestFontOfSize(24);
+  auto small_frame = MakeTextFrameFromTextBlobSkia(
+      SkTextBlob::MakeFromString("A", small_font));
+  auto atlas1 = CreateGlyphAtlas(env.context(), typographer.get(),
+                                 env.host_buffer(),
+                                 GlyphAtlas::Type::kColorBitmap, Matrix(),
+                                 atlas_context, small_frame);
+  ASSERT_NE(atlas1, nullptr);
+  EXPECT_EQ(atlas1->GetTexture()->GetSize(), ISize(1024, 256));
+  const size_t gen1 = atlas1->GetAtlasGeneration();
+
+  // Next render an oversized glyph (> 1024 px wide) so width_changed triggers
+  // a clean GC rebuild at 2048 width without mismatched AddCopy blits.
+  SkFont huge_font = flutter::testing::CreateTestFontOfSize(200);
+  auto huge_frame = MakeTextFrameFromTextBlobSkia(
+      SkTextBlob::MakeFromString("W", huge_font));
+  auto atlas2 = CreateGlyphAtlas(
+      env.context(), typographer.get(), env.host_buffer(),
+      GlyphAtlas::Type::kColorBitmap, Matrix::MakeScale({8.0f, 1.0f, 1.0f}),
+      atlas_context, huge_frame);
+  ASSERT_NE(atlas2, nullptr);
+  EXPECT_GT(atlas2->GetTexture()->GetSize().width, 1024);
+  EXPECT_GT(atlas2->GetAtlasGeneration(), gen1);
 }
 
 }  // namespace testing

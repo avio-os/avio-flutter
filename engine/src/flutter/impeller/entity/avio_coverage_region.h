@@ -29,8 +29,13 @@ struct AvioCoverageRegionConfig {
   // Distinct images prevent framebuffer feedback when a parent samples a
   // nested layer. No two live layer leases share a texture, even at disjoint
   // rectangles. The measured sum of these fixed warm images is capped below.
-  std::array<ISize, 5> layer_sizes = {ISize{768, 768}, ISize{512, 512},
-                                      ISize{256, 256}, ISize{256, 256},
+  // Desktop UI mixes wide horizontal strips (banners/bars/blur strips), square
+  // cards, and nested medium layers. Every slot is a multiple of 128 px (zero
+  // 64 KiB tile padding) and the five-slot bank totals 3.875 MiB (< 4 MiB).
+  // AcquireLayer picks minimum-area best-fit so small layers use 128x128 or
+  // 256x256 without displacing the wide 1024x256 slot.
+  std::array<ISize, 5> layer_sizes = {ISize{1024, 256}, ISize{640, 640},
+                                      ISize{512, 512}, ISize{256, 256},
                                       ISize{128, 128}};
   PixelFormat colour_format = PixelFormat::kB8G8R8A8UNormInt;
   // Atlas winding uses S8 only. The bounded colour island may need depth.

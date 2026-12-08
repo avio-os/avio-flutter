@@ -5,6 +5,7 @@
 #include "impeller/display_list/coverage_classifier.h"
 
 #include "flutter/display_list/dl_text.h"
+#include "flutter/display_list/effects/dl_mask_filter.h"
 #include "flutter/display_list/effects/image_filters/dl_compose_image_filter.h"
 #include "flutter/display_list/effects/image_filters/dl_local_matrix_image_filter.h"
 #include "flutter/display_list/utils/dl_receiver_utils.h"
@@ -52,7 +53,7 @@ class CoverageDispatcher final : public flutter::IgnoreAttributeDispatchHelper,
     paint_.filter = filter;
   }
   void setMaskFilter(const flutter::DlMaskFilter* filter) override {
-    paint_.mask = filter != nullptr;
+    paint_.mask = filter;
   }
   void setInvertColors(bool invert) override { paint_.invert = invert; }
   void save() override {
@@ -312,10 +313,13 @@ class CoverageDispatcher final : public flutter::IgnoreAttributeDispatchHelper,
  private:
   struct PaintFacts {
     bool aa = true, stroke = false, uniform = true, supported_source = true;
-    bool filtered = false, mask = false, invert = false;
+    bool filtered = false, invert = false;
     float width = 0, miter = 4, alpha = 1;
     BlendMode blend = BlendMode::kSrcOver;
+    // Non-owning pointers into the dispatched DisplayList, valid for the
+    // duration of ClassifyCoverageDisplayList (matching `filter`).
     const flutter::DlImageFilter* filter = nullptr;
+    const flutter::DlMaskFilter* mask = nullptr;
   } paint_;
   static bool IsAdvanced(BlendMode blend) { return blend > BlendMode::kScreen; }
   static uint64_t FilterImages(const flutter::DlImageFilter* filter) {
@@ -335,8 +339,28 @@ class CoverageDispatcher final : public flutter::IgnoreAttributeDispatchHelper,
     return matrix_.IsFinite() ? local.TransformBounds(matrix_) : bounds_;
   }
   Rect LayerBounds(Rect local, bool attributes) const {
-    if (attributes && paint_.mask)
-      return bounds_;
+    bool physical_blur_padding = false;
+    float physical_blur_pad = 0.f;
+    if (attributes && paint_.mask) {
+      const auto* blur = paint_.mask->asBlur();
+      if (!blur || !std::isfinite(blur->sigma()) || blur->sigma() < 0.f) {
+        return bounds_;
+      }
+      // 3 * sigma conservatively bounds both Skia/DisplayList blur support and
+      // Impeller's GaussianBlurFilterContents kernel (ceil(sqrt(3) * sigma)).
+      // The 1.0 px floor covers tiny sigmas where ceil(sqrt(3)*sigma) == 1.
+      const float pad = std::max(3.0f * blur->sigma(), 1.0f);
+      if (blur->respectCTM()) {
+        local = local.Expand(pad);
+      } else if (paint_.filter) {
+        // Avoid mixing a physical-space mask expansion with a subsequent
+        // local-space image filter; fall back conservatively.
+        return bounds_;
+      } else {
+        physical_blur_padding = true;
+        physical_blur_pad = pad;
+      }
+    }
     if (attributes && paint_.filter) {
       flutter::DlRect out;
       if (!paint_.filter->map_local_bounds(local, out))
@@ -345,7 +369,15 @@ class CoverageDispatcher final : public flutter::IgnoreAttributeDispatchHelper,
       // intermediates disappear while it executes.
       local = local.Union(out);
     }
-    return Physical(local);
+    Rect physical = Physical(local);
+    if (physical_blur_padding) {
+      // Clamp physical-space blur padding to the viewport bounds so a
+      // non-finite CTM (where Physical() returns bounds_) never inflates past
+      // the viewport.
+      physical =
+          physical.Expand(physical_blur_pad).Intersection(bounds_).value_or(Rect{});
+    }
+    return physical;
   }
   CoverageDrawFacts Facts(CoverageGeometryKind kind, Rect physical) const {
     return {

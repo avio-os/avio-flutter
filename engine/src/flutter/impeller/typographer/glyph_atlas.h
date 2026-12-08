@@ -226,11 +226,17 @@ class GlyphAtlasContext {
 
   void UpdateRectPacker(std::shared_ptr<RectanglePacker> rect_packer);
 
+  /// Hysteresis height threshold before the next dead-glyph GC pass. Zero
+  /// selects the default per-atlas-type GC cap.
+  int64_t GetGcHeightThreshold() const;
+  void SetGcHeightThreshold(int64_t height);
+
  private:
   std::shared_ptr<GlyphAtlas> atlas_;
   ISize atlas_size_;
   std::shared_ptr<RectanglePacker> rect_packer_;
   int64_t height_adjustment_;
+  int64_t gc_height_threshold_ = 0;
 
   GlyphAtlasContext(const GlyphAtlasContext&) = delete;
 

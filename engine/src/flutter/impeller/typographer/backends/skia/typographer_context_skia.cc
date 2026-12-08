@@ -207,32 +207,68 @@ static size_t PairsFitInAtlasOfSize(
   return pairs.size();
 }
 
+static constexpr int64_t kAlphaAtlasWidth = 4096;
+static constexpr int64_t kAlphaMinAtlasHeight = 1024;
+// Color glyph atlases store 4-byte RGBA8 texels. Sizing them proportionally to
+// their byte cost starts at 1 MiB (1024x256) instead of 16 MiB (4096x1024) and
+// triggers dead-glyph GC at 4 MiB (1024x1024) before growing past the 4 MiB
+// kernel order-10 BO threshold.
+static constexpr int64_t kColorAtlasWidth = 1024;
+static constexpr int64_t kColorMinAtlasHeight = 256;
+static constexpr int64_t kColorMaxAtlasHeightBeforeGc = 1024;
+
+static int64_t ChooseAtlasWidth(GlyphAtlas::Type type,
+                                const std::vector<Rect>& glyph_sizes,
+                                size_t glyph_index_start,
+                                int64_t current_width,
+                                int64_t max_texture_width) {
+  int64_t width =
+      type == GlyphAtlas::Type::kColorBitmap ? kColorAtlasWidth : kAlphaAtlasWidth;
+  if (current_width > width) {
+    width = current_width;
+  }
+  int64_t max_glyph_width = 0;
+  for (size_t i = glyph_index_start; i < glyph_sizes.size(); ++i) {
+    max_glyph_width =
+        std::max<int64_t>(max_glyph_width,
+                          ISize::Ceil(glyph_sizes[i].GetSize()).width + kPadding);
+  }
+  while (width < max_glyph_width && width < max_texture_width) {
+    width *= 2;
+  }
+  return std::min(width, max_texture_width);
+}
+
 static ISize ComputeNextAtlasSize(
     const std::shared_ptr<GlyphAtlasContext>& atlas_context,
+    GlyphAtlas::Type type,
     const std::vector<FontGlyphPair>& extra_pairs,
     std::vector<Rect>& glyph_positions,
     const std::vector<Rect>& glyph_sizes,
     size_t glyph_index_start,
-    int64_t max_texture_height) {
-  // Because we can't grow the skyline packer horizontally, pick a reasonable
-  // large width for all atlases.
-  static constexpr int64_t kAtlasWidth = 4096;
-  static constexpr int64_t kMinAtlasHeight = 1024;
+    ISize max_texture_size) {
+  const int64_t atlas_width =
+      ChooseAtlasWidth(type, glyph_sizes, glyph_index_start,
+                       atlas_context->GetAtlasSize().width,
+                       max_texture_size.width);
+  const int64_t min_atlas_height = type == GlyphAtlas::Type::kColorBitmap
+                                       ? kColorMinAtlasHeight
+                                       : kAlphaMinAtlasHeight;
 
-  ISize current_size = ISize(kAtlasWidth, kMinAtlasHeight);
-  if (atlas_context->GetAtlasSize().height > current_size.height) {
+  ISize current_size = ISize(atlas_width, min_atlas_height);
+  if (atlas_context->GetAtlasSize().height >= current_size.height) {
     current_size.height = atlas_context->GetAtlasSize().height * 2;
   }
 
   auto height_adjustment = atlas_context->GetAtlasSize().height;
-  while (current_size.height <= max_texture_height) {
+  while (current_size.height <= max_texture_size.height) {
     std::shared_ptr<RectanglePacker> rect_packer;
     if (atlas_context->GetRectPacker() || glyph_index_start) {
       rect_packer = RectanglePacker::Factory(
-          kAtlasWidth,
+          atlas_width,
           current_size.height - atlas_context->GetAtlasSize().height);
     } else {
-      rect_packer = RectanglePacker::Factory(kAtlasWidth, current_size.height);
+      rect_packer = RectanglePacker::Factory(atlas_width, current_size.height);
     }
     glyph_positions.erase(glyph_positions.begin() + glyph_index_start,
                           glyph_positions.end());
@@ -628,19 +664,39 @@ std::shared_ptr<GlyphAtlas> TypographerContextSkia::CreateGlyphAtlas(
   }
 
   int64_t height_adjustment = atlas_context->GetAtlasSize().height;
-  const int64_t max_texture_height =
-      context.GetResourceAllocator()->GetMaxTextureSizeSupported().height;
+  const ISize max_texture_size =
+      context.GetResourceAllocator()->GetMaxTextureSizeSupported();
+  const int64_t default_gc_height =
+      type == GlyphAtlas::Type::kColorBitmap
+          ? std::min<int64_t>(max_texture_size.height,
+                              kColorMaxAtlasHeightBeforeGc)
+          : max_texture_size.height;
+  const int64_t gc_height =
+      atlas_context->GetGcHeightThreshold() > 0
+          ? std::min<int64_t>(max_texture_size.height,
+                              atlas_context->GetGcHeightThreshold())
+          : default_gc_height;
+  const int64_t required_width =
+      ChooseAtlasWidth(type, glyph_sizes, first_missing_index,
+                       atlas_context->GetAtlasSize().width,
+                       max_texture_size.width);
+  const bool width_changed =
+      atlas_context->GetAtlasSize().width > 0 &&
+      required_width != atlas_context->GetAtlasSize().width;
 
-  // IF the current atlas size is as big as it can get, then "GC" and create an
-  // atlas with only the required glyphs. OpenGLES cannot reliably perform the
-  // blit required here, as 1) it requires attaching textures as read and write
-  // framebuffers which has substantially smaller size limits that max textures
-  // and 2) is missing a GLES 2.0 implementation and cap check.
+  // If the current atlas has reached its GC height (or must widen for an
+  // oversized glyph), "GC" and create a fresh atlas with only the required
+  // glyphs. OpenGLES cannot reliably perform the blit required here, as 1) it
+  // requires attaching textures as read and write framebuffers which has
+  // substantially smaller size limits than max textures and 2) is missing a
+  // GLES 2.0 implementation and cap check.
   bool blit_old_atlas = true;
+  bool did_gc = false;
   std::shared_ptr<GlyphAtlas> new_atlas = last_atlas;
-  if (atlas_context->GetAtlasSize().height >= max_texture_height ||
+  if (atlas_context->GetAtlasSize().height >= gc_height || width_changed ||
       context.GetBackendType() == Context::BackendType::kOpenGLES) {
     blit_old_atlas = false;
+    did_gc = true;
     new_atlas = std::make_shared<GlyphAtlas>(
         type, /*initial_generation=*/last_atlas->GetAtlasGeneration() + 1);
 
@@ -660,16 +716,39 @@ std::shared_ptr<GlyphAtlas> TypographerContextSkia::CreateGlyphAtlas(
 
   // A new glyph atlas must be created.
   ISize atlas_size = ComputeNextAtlasSize(atlas_context,        //
+                                          type,                 //
                                           new_glyphs,           //
                                           glyph_positions,      //
                                           glyph_sizes,          //
                                           first_missing_index,  //
-                                          max_texture_height    //
+                                          max_texture_size      //
   );
 
   atlas_context->UpdateGlyphAtlas(new_atlas, atlas_size, height_adjustment);
   if (atlas_size.IsEmpty()) {
     return nullptr;
+  }
+  // Apply GC hysteresis for color atlases:
+  // - After a GC pass, if the live working set still needs >= default_gc_height
+  //   rows (e.g. an open emoji picker), double the next GC trigger instead of
+  //   thrashing full re-rasterization on every miss; if GC compacted below the
+  //   cap, reset to default_gc_height.
+  // - If a brand-new or growing non-GC pass already jumped strictly past
+  //   default_gc_height in a single frame, raise the threshold above it; at
+  //   exact default_gc_height (1024), leave the threshold at default_gc_height
+  //   so the next miss triggers dead-glyph GC right at the 4 MiB cap.
+  if (type == GlyphAtlas::Type::kColorBitmap) {
+    if (did_gc) {
+      const int64_t next_threshold =
+          atlas_size.height >= default_gc_height
+              ? std::min<int64_t>(max_texture_size.height,
+                                  atlas_size.height * 2)
+              : default_gc_height;
+      atlas_context->SetGcHeightThreshold(next_threshold);
+    } else if (atlas_size.height > default_gc_height) {
+      atlas_context->SetGcHeightThreshold(
+          std::min<int64_t>(max_texture_size.height, atlas_size.height * 2));
+    }
   }
   FML_DCHECK(new_glyphs.size() == glyph_positions.size());
 

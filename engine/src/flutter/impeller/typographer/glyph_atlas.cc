@@ -46,6 +46,14 @@ void GlyphAtlasContext::UpdateRectPacker(
   rect_packer_ = std::move(rect_packer);
 }
 
+int64_t GlyphAtlasContext::GetGcHeightThreshold() const {
+  return gc_height_threshold_;
+}
+
+void GlyphAtlasContext::SetGcHeightThreshold(int64_t height) {
+  gc_height_threshold_ = height;
+}
+
 GlyphAtlas::GlyphAtlas(Type type, size_t initial_generation)
     : type_(type), generation_(initial_generation) {}
 

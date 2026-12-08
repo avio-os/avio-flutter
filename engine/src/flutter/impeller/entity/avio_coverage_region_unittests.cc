@@ -16,6 +16,8 @@ namespace impeller {
 namespace testing {
 namespace {
 
+constexpr size_t kWarmRegionTextureCreations = 11u;
+
 class RegionTestTexture final : public Texture {
  public:
   RegionTestTexture(TextureDescriptor desc, size_t real_bytes)
@@ -166,6 +168,48 @@ TEST(AvioCoverageRegionTest, RegionsAllocatedOnceAtInit) {
   }
   EXPECT_EQ(allocator->creations, 11u);
   EXPECT_EQ(region->ReportUsage(false).layers.created_entries, 0u);
+}
+
+TEST(AvioCoverageRegionTest, WideStripSquareCardAndNestedLayersFitWarmBank) {
+  auto allocator = std::make_shared<RegionTestAllocator>();
+  auto region = CreateInitializedRegion(allocator);
+  ASSERT_TRUE(region);
+  ASSERT_TRUE(region->BeginRasterFrame(1u));
+  auto wide_strip = region->AcquireLayer({960, 128});
+  auto square_card = region->AcquireLayer({600, 600});
+  auto nested_card = region->AcquireLayer({400, 400});
+  ASSERT_TRUE(wide_strip.lease && square_card.lease && nested_card.lease);
+  EXPECT_FALSE(wide_strip.lease->IsOverflow());
+  EXPECT_FALSE(square_card.lease->IsOverflow());
+  EXPECT_FALSE(nested_card.lease->IsOverflow());
+  EXPECT_NE(square_card.lease->GetRenderTarget().GetRenderTargetTexture(),
+            nested_card.lease->GetRenderTarget().GetRenderTargetTexture());
+  EXPECT_EQ(allocator->creations, kWarmRegionTextureCreations);
+  EXPECT_EQ(region->ReportUsage(false).layer_region_overflow, 0u);
+  EXPECT_LE(region->ReportUsage(false).layers.real_bytes, 4u * 1024u * 1024u);
+}
+
+TEST(AvioCoverageRegionTest, SmallLayerFirstUsesBestFitWithoutDisplacingWideStrip) {
+  auto allocator = std::make_shared<RegionTestAllocator>();
+  auto region = CreateInitializedRegion(allocator);
+  ASSERT_TRUE(region);
+  ASSERT_TRUE(region->BeginRasterFrame(1u));
+  // Acquire a small 200x200 layer first; minimum-area best-fit must select
+  // 256x256 rather than consuming the 1024x256 wide strip slot.
+  auto small = region->AcquireLayer({200, 200});
+  auto wide_strip = region->AcquireLayer({960, 128});
+  auto nested_a = region->AcquireLayer({400, 400});
+  auto nested_b = region->AcquireLayer({400, 400});
+  ASSERT_TRUE(small.lease && wide_strip.lease && nested_a.lease &&
+              nested_b.lease);
+  EXPECT_EQ(small.lease->GetRenderArea().GetSize(), ISize(256, 256));
+  EXPECT_EQ(wide_strip.lease->GetRenderArea().GetSize(), ISize(1024, 256));
+  EXPECT_FALSE(small.lease->IsOverflow());
+  EXPECT_FALSE(wide_strip.lease->IsOverflow());
+  EXPECT_FALSE(nested_a.lease->IsOverflow());
+  EXPECT_FALSE(nested_b.lease->IsOverflow());
+  EXPECT_EQ(allocator->creations, kWarmRegionTextureCreations);
+  EXPECT_EQ(region->ReportUsage(false).layer_region_overflow, 0u);
 }
 
 TEST(AvioCoverageRegionTest, ActualRequirementsAreHardCappedAtInitialization) {

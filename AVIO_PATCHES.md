@@ -2276,3 +2276,34 @@ per view instead of once per raster frame. `Rasterizer` now calls
 per-pool `storage_bindings` pool size from 32 to 512 to avoid mid-frame
 descriptor pool exhaustion under heavy SSBO usage. Covered by
 `RasterizerTest.MultiViewExternalViewEmbedderDefersFrameBoundaryToEndRasterFrame`.
+
+### Patch 77: aspect-aware LayerRegion bank, tight blur mask bounds, and 1 MiB color glyph atlas
+
+Live Coverage sessions surfaced three avoidable GPU memory and classification
+inefficiencies inside the existing memory budgets:
+
+- `AvioCoverageRegionConfig::layer_sizes` uses aspect-aware 128-aligned desktop
+  slots `{1024x256, 640x640, 512x512, 256x256, 128x128}` (`3.875 MiB <= 4 MiB`),
+  fitting wide horizontal strips alongside 600x600 cards and nested medium
+  layers while minimum-area best-fit keeps small layers off the wide slot
+  (`AvioCoverageRegionTest.WideStripSquareCardAndNestedLayersFitWarmBank`,
+  `AvioCoverageRegionTest.SmallLayerFirstUsesBestFitWithoutDisplacingWideStrip`).
+- `CoverageDispatcher::LayerBounds` expands local or physical bounds by
+  `max(3 * sigma, 1.0)` for `DlBlurMaskFilter` (honoring `respectCTM()` and
+  clamping physical padding to viewport bounds) instead of returning the full
+  viewport, stopping small blurred shadows from poisoning whole-screen fringe
+  correlation or inflating nominal layer demand
+  (`CoverageDisplayListPrepass.BlurMaskFilterBoundsStayTightInsteadOfPoisoningWholeViewport`,
+  `CoverageDisplayListPrepass.BlurMaskFilterRespectCtmFalseUsesPhysicalPadding`,
+  `CoverageDisplayListPrepass.BlurMaskFilterInnerStyleAndImageFilterComposeTightly`,
+  `CoverageDisplayListPrepass.BlurMaskFilterRespectCtmFalseNonFiniteMatrixClampsToViewport`).
+- `TypographerContextSkia` sizes `GlyphAtlas::Type::kColorBitmap` proportionally
+  to its 4-byte RGBA8 format (`1024x256` = `1 MiB` initial instead of
+  `4096x1024` = `16 MiB`, GCing dead glyphs at `1024x1024` = `4 MiB` with
+  working-set hysteresis so large live emoji sets never thrash GC) while
+  keeping `kAlphaBitmap` at `4096x1024` (`4 MiB`). Covered by
+  `TypographerTest.ColorBitmapAtlasStartsAtOneMiB`,
+  `TypographerTest.AlphaBitmapAtlasStaysFourMiB`,
+  `TypographerTest.ColorBitmapAtlasCollectsDeadGlyphsAtFourMiBCap`,
+  `TypographerTest.ColorBitmapAtlasLargeLiveSetAppliesGcHysteresis`, and
+  `TypographerTest.ColorBitmapAtlasWidensCleanlyForOversizedGlyph`.

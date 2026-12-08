@@ -4,6 +4,7 @@
 
 #include "flutter/display_list/dl_builder.h"
 #include "flutter/display_list/effects/dl_color_source.h"
+#include "flutter/display_list/effects/dl_mask_filter.h"
 #include "flutter/testing/testing.h"
 #include "gtest/gtest.h"
 #include "impeller/display_list/canvas.h"
@@ -256,6 +257,105 @@ TEST(CoverageDisplayListPrepass,
   ASSERT_TRUE(plan);
   EXPECT_TRUE(plan->GetRoot().can_render_direct_1x);
   EXPECT_TRUE(plan->GetRoot().requires_legacy_sdf);
+}
+
+TEST(CoverageDisplayListPrepass,
+     BlurMaskFilterBoundsStayTightInsteadOfPoisoningWholeViewport) {
+  const Rect viewport = Rect::MakeWH(1600, 96);
+  flutter::DisplayListBuilder builder;
+  flutter::DlPaint shadow_paint;
+  shadow_paint.setColor(flutter::DlColor(0x38080E18u));
+  shadow_paint.setMaskFilter(
+      flutter::DlBlurMaskFilter::Make(flutter::DlBlurStyle::kNormal, 5.0f));
+  // Small shadow on the left side of the viewport: expanded bounds reach
+  // [5, 5]..[75, 75], well clear of the right half.
+  builder.DrawRoundRect(
+      flutter::DlRoundRect::MakeRectRadius(Rect::MakeXYWH(20, 20, 40, 40), 8),
+      shadow_paint);
+
+  auto storage = std::make_shared<CoverageDisplayListPlan>(Rect{}, 4);
+  const auto plan =
+      ClassifyCoverageDisplayList(builder.Build(), storage, viewport, 4, true);
+  ASSERT_TRUE(plan);
+  // Tight 70x70 blurred bounds (4900 px) must not inflate to full 1600x96
+  // (153600 px) viewport pixel area or 3x full-viewport peak layer demand.
+  const auto& rejected =
+      plan->GetReasons()[static_cast<size_t>(
+          AvioCoverageReason::kClassRejectedSource)];
+  EXPECT_EQ(rejected.draw_count, 1u);
+  EXPECT_LT(rejected.pixel_area, 10000u);
+  EXPECT_LT(plan->GetPeakLayerBytes(), 200u * 1024u);
+}
+
+TEST(CoverageDisplayListPrepass,
+     BlurMaskFilterRespectCtmFalseUsesPhysicalPadding) {
+  const Rect viewport = Rect::MakeWH(800, 400);
+  flutter::DisplayListBuilder builder;
+  builder.Scale(2.0f, 2.0f);
+  flutter::DlPaint shadow_paint;
+  shadow_paint.setColor(flutter::DlColor(0x80000000u));
+  shadow_paint.setMaskFilter(flutter::DlBlurMaskFilter::Make(
+      flutter::DlBlurStyle::kNormal, 4.0f, /*respect_ctm=*/false));
+  builder.DrawRect(Rect::MakeXYWH(10, 10, 20, 20), shadow_paint);
+
+  auto storage = std::make_shared<CoverageDisplayListPlan>(Rect{}, 4);
+  const auto plan =
+      ClassifyCoverageDisplayList(builder.Build(), storage, viewport, 4, true);
+  ASSERT_TRUE(plan);
+  // Physical rect is 40x40 expanded by 3*4 = 12 px on each side -> 64x64 = 4096.
+  const auto& rejected =
+      plan->GetReasons()[static_cast<size_t>(
+          AvioCoverageReason::kClassRejectedSource)];
+  EXPECT_EQ(rejected.draw_count, 1u);
+  EXPECT_LE(rejected.pixel_area, 64u * 64u);
+}
+
+TEST(CoverageDisplayListPrepass,
+     BlurMaskFilterInnerStyleAndImageFilterComposeTightly) {
+  const Rect viewport = Rect::MakeWH(1600, 400);
+  flutter::DisplayListBuilder builder;
+  flutter::DlPaint paint;
+  paint.setColor(flutter::DlColor(0x80000000u));
+  // kInner mask filter + local image filter with respectCTM=true should stay
+  // tightly bounded rather than expanding to the full viewport.
+  paint.setMaskFilter(flutter::DlBlurMaskFilter::Make(
+      flutter::DlBlurStyle::kInner, 4.0f, /*respect_ctm=*/true));
+  paint.setImageFilter(flutter::DlImageFilter::MakeBlur(
+      2.0f, 2.0f, flutter::DlTileMode::kDecal));
+  builder.DrawRect(Rect::MakeXYWH(50, 50, 40, 40), paint);
+
+  auto storage = std::make_shared<CoverageDisplayListPlan>(Rect{}, 4);
+  const auto plan =
+      ClassifyCoverageDisplayList(builder.Build(), storage, viewport, 4, true);
+  ASSERT_TRUE(plan);
+  const auto& rejected =
+      plan->GetReasons()[static_cast<size_t>(
+          AvioCoverageReason::kClassRejectedSource)];
+  EXPECT_EQ(rejected.draw_count, 1u);
+  EXPECT_LT(rejected.pixel_area, 20000u);
+  EXPECT_LT(plan->GetPeakLayerBytes(), 200u * 1024u);
+}
+
+TEST(CoverageDisplayListPrepass,
+     BlurMaskFilterRespectCtmFalseNonFiniteMatrixClampsToViewport) {
+  const Rect viewport = Rect::MakeWH(320, 200);
+  flutter::DisplayListBuilder builder;
+  builder.Scale(std::numeric_limits<float>::infinity(), 1.0f);
+  flutter::DlPaint paint;
+  paint.setColor(flutter::DlColor(0x80000000u));
+  paint.setMaskFilter(flutter::DlBlurMaskFilter::Make(
+      flutter::DlBlurStyle::kNormal, 10.0f, /*respect_ctm=*/false));
+  builder.DrawRect(Rect::MakeXYWH(10, 10, 20, 20), paint);
+
+  auto storage = std::make_shared<CoverageDisplayListPlan>(Rect{}, 4);
+  const auto plan =
+      ClassifyCoverageDisplayList(builder.Build(), storage, viewport, 4, true);
+  ASSERT_TRUE(plan);
+  const auto& rejected =
+      plan->GetReasons()[static_cast<size_t>(
+          AvioCoverageReason::kClassRejectedSource)];
+  EXPECT_EQ(rejected.draw_count, 1u);
+  EXPECT_LE(rejected.pixel_area, 320u * 200u);
 }
 }  // namespace
 }  // namespace impeller
