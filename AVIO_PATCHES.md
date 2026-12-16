@@ -2307,3 +2307,37 @@ inefficiencies inside the existing memory budgets:
   `TypographerTest.ColorBitmapAtlasCollectsDeadGlyphsAtFourMiBCap`,
   `TypographerTest.ColorBitmapAtlasLargeLiveSetAppliesGcHysteresis`, and
   `TypographerTest.ColorBitmapAtlasWidensCleanlyForOversizedGlyph`.
+
+### Patch 78: a desktop hit-region kind routes beneath client windows
+
+An output view's claims are its edge sensors (the Dock reveal strip, the hot
+corner), and the compositor routes them above client windows. Avio's desktop
+widgets are drawn in that same output view, beneath the windows, so their
+claims were routed above the windows too: a press inside a window that covers
+a widget went to the hidden widget. The shell needs to say which of an output
+view's claims are desktop content.
+
+`AvioHitRegionKind` gains a third value, `desktop` (2), in `dart:ui`, the web
+stub, Flow (`AvioHitRegionKind::kDesktop`) and the embedder ABI
+(`kFlutterAvioHitRegionKindDesktop = 2`). It is pointer input inside the
+claimed rect, routed with the output view's desktop content beneath client
+windows; only an output view may author it, and the compositor refuses it from
+any other view. The engine resolves a desktop claim exactly like a claim
+(transform, clip, offset, opacity, the 64-region cap, pre-order, no damage)
+and delivers it with its kind; routing is the host's decision.
+
+`kLastAvioHitRegionKind` is the one bound authoring checks: the scene builder
+maps any value past it to a malformed kind and the layer fails the frame
+closed, so an unknown kind is never narrowed onto a valid one. `claim` and
+`outputCapture` keep their values and behaviour. Appending an enum value is an
+allowed embedder ABI change, so `FLUTTER_AVIO_EXTENSION_VERSION` stays 11 and
+no struct layout moves. A host built from this header maps the new constant;
+an older host's kind mapping refuses it.
+
+`DesktopClaimIsPositionedLikeAClaimInPaintOrder`, the unknown-kind case past
+`kLastAvioHitRegionKind` in `MalformedAuthoringFailsClosedEvenWhenDisabled`
+and the desktop step of `ClaimChangesNeverDamageButOffsetMovesPixels`
+(flow_unittests); the desktop scene in
+`AvioHitRegionSceneBuilderCollectsRetainedClaims` (ui_unittests);
+`DesktopHitRegionsReachTheHostWithTheirKindInPaintOrder` (embedder_unittests);
+and the kind values in `avio_coverage_contract_tests`.

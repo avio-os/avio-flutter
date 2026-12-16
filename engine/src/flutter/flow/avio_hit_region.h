@@ -17,8 +17,20 @@ constexpr size_t kMaxAvioHitRegionsPerFrame = 64;
 
 // What an external compositor may route to this view. A claim takes pointer
 // input inside its rect; an output capture asks for the whole output and is
-// only meaningful on an output-sized view (the host enforces both).
-enum class AvioHitRegionKind : uint8_t { kClaim = 0, kOutputCapture = 1 };
+// only meaningful on an output-sized view. A desktop claim takes pointer input
+// inside its rect, routed with the output view's desktop content beneath
+// client windows; only an output view may author it. The host enforces all
+// three.
+enum class AvioHitRegionKind : uint8_t {
+  kClaim = 0,
+  kOutputCapture = 1,
+  kDesktop = 2,
+};
+
+// The highest kind authoring accepts. A value past it is malformed and fails
+// the frame closed; it is never narrowed onto a valid kind.
+constexpr AvioHitRegionKind kLastAvioHitRegionKind =
+    AvioHitRegionKind::kDesktop;
 
 // One device-space rect of the exact scene that also carries the pixels. It is
 // already positioned by every ancestor transform and clipped by every ancestor

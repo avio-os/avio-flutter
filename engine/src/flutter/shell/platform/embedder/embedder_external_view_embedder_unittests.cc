@@ -438,6 +438,38 @@ TEST(EmbedderExternalViewEmbedderTest,
   EXPECT_EQ(target.acquisitions, 0u);
 }
 
+// A desktop claim reaches the host as its own kind, converted like any claim
+// and in paint order beside the output view's other claims. The host, not the
+// engine, routes it beneath client windows.
+TEST(EmbedderExternalViewEmbedderTest,
+     DesktopHitRegionsReachTheHostWithTheirKindInPaintOrder) {
+  RecordingRootTarget target(kEmptyFrameWithHitRegions);
+  AvioHitRegionSet regions;
+  regions.Add(
+      {DlRect::MakeLTRB(100, 200, 600, 450), AvioHitRegionKind::kDesktop});
+  regions.Add(
+      {DlRect::MakeLTRB(0, 1225, 2000, 1250), AvioHitRegionKind::kClaim});
+  regions.Add(
+      {DlRect::MakeLTRB(700, 200, 900, 300), AvioHitRegionKind::kDesktop});
+  ASSERT_TRUE(target.SubmitEmpty(regions, 1.25));
+
+  ASSERT_EQ(target.statuses.size(), 1u);
+  EXPECT_EQ(target.statuses[0], kFlutterPresentRenderTargetStatusEmptyContent);
+  ASSERT_EQ(target.hit_regions[0].size(), 3u);
+  const auto& widget = target.hit_regions[0][0];
+  EXPECT_EQ(widget.struct_size, sizeof(FlutterAvioHitRegion));
+  EXPECT_DOUBLE_EQ(widget.rect.left, 80.0);
+  EXPECT_DOUBLE_EQ(widget.rect.top, 160.0);
+  EXPECT_DOUBLE_EQ(widget.rect.right, 480.0);
+  EXPECT_DOUBLE_EQ(widget.rect.bottom, 360.0);
+  EXPECT_EQ(widget.kind, kFlutterAvioHitRegionKindDesktop);
+  EXPECT_EQ(target.hit_regions[0][1].kind, kFlutterAvioHitRegionKindClaim);
+  EXPECT_EQ(target.hit_regions[0][2].kind, kFlutterAvioHitRegionKindDesktop);
+  EXPECT_DOUBLE_EQ(target.hit_regions[0][2].rect.left, 560.0);
+  EXPECT_DOUBLE_EQ(target.hit_regions[0][2].rect.bottom, 240.0);
+  EXPECT_EQ(target.acquisitions, 0u);
+}
+
 // A claim the host did not negotiate, or a set the frame could not describe
 // exactly, is refused as invalid frame facts. The refusal carries no claim.
 TEST(EmbedderExternalViewEmbedderTest,

@@ -292,6 +292,11 @@ enum AvioHitRegionKind {
 
   /// Input for the whole output. Only an output-sized view may author it.
   outputCapture,
+
+  /// Pointer input inside the claimed rect, routed with the output view's
+  /// desktop content beneath client windows. Only an output view may author
+  /// it; the compositor refuses it from any other view.
+  desktop,
 }
 
 /// An opaque handle created by [SceneBuilder.pushAvioHitRegion].

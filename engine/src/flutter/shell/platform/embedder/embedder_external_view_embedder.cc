@@ -1126,6 +1126,9 @@ size_t ConvertAvioHitRegionsToEmbedderCoordinates(
                 kFlutterAvioHitRegionKindClaim);
   static_assert(static_cast<int>(AvioHitRegionKind::kOutputCapture) ==
                 kFlutterAvioHitRegionKindOutputCapture);
+  static_assert(static_cast<int>(AvioHitRegionKind::kDesktop) ==
+                kFlutterAvioHitRegionKindDesktop);
+  static_assert(kLastAvioHitRegionKind == AvioHitRegionKind::kDesktop);
   FML_DCHECK(!regions.invalid());
   const double scale = device_pixel_ratio > 0 ? 1.0 / device_pixel_ratio : 1.0;
   size_t count = 0;

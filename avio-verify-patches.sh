@@ -1039,6 +1039,22 @@ need "hit-region negotiation (test)" \
 need "frame-carried hit-region ABI is documented" \
   AVIO_PATCHES.md 'Patch 66: embedder ABI 10 delivers hit regions with their revision'
 
+echo "--- Patch 78: a desktop hit-region kind routes beneath client windows ---"
+need "desktop hit-region kind in the embedder ABI" \
+  "$F/shell/platform/embedder/embedder.h" 'kFlutterAvioHitRegionKindDesktop = 2,'
+need "desktop hit-region kind in Flow" \
+  "$F/flow/avio_hit_region.h" 'kDesktop = 2,'
+need "one bound for authored kinds" \
+  "$F/lib/ui/compositing/scene_builder.cc" 'kind <= static_cast<uint32_t>\(kLastAvioHitRegionKind\)'
+need "desktop hit-region kind in dart:ui" \
+  "$F/lib/ui/compositing.dart" '^  desktop,$'
+need "desktop claims are collected like claims (test)" \
+  "$F/flow/layers/avio_hit_region_layer_unittests.cc" 'DesktopClaimIsPositionedLikeAClaimInPaintOrder'
+need "desktop claims reach the host with their kind (test)" \
+  "$F/shell/platform/embedder/embedder_external_view_embedder_unittests.cc" 'DesktopHitRegionsReachTheHostWithTheirKindInPaintOrder'
+need "Patch 78 documented" \
+  AVIO_PATCHES.md 'Patch 78: a desktop hit-region kind routes beneath client windows'
+
 echo "--- GTK accessibility ---"
 need "a semantics update releases the nodes it detaches" \
   "$F/shell/platform/linux/fl_view_accessible.cc" 'remove_subtree\(self, node\)'

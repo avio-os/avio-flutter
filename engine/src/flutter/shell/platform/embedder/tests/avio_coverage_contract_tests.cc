@@ -285,7 +285,8 @@ void RootFrameFactNegotiationRequiresExactRootOpportunity() {
   static_assert(kFlutterAvioExtensionFeatureHitRegions == 0x80000);
   static_assert(FLUTTER_AVIO_MAX_HIT_REGIONS == 64);
   static_assert(kFlutterAvioHitRegionKindClaim == 0 &&
-                kFlutterAvioHitRegionKindOutputCapture == 1);
+                kFlutterAvioHitRegionKindOutputCapture == 1 &&
+                kFlutterAvioHitRegionKindDesktop == 2);
   static_assert(offsetof(FlutterPresentRenderTargetInfo, hit_regions) >
                 offsetof(FlutterPresentRenderTargetInfo, ready_content));
   static_assert(offsetof(FlutterPresentRenderTargetInfo, hit_regions_count) >

@@ -2869,6 +2869,10 @@ typedef enum {
   /// The view asks for the whole output. Only meaningful on an output-sized
   /// view; the host decides which views may author it.
   kFlutterAvioHitRegionKindOutputCapture = 1,
+  /// Pointer input inside the rect belongs to this view's desktop content,
+  /// routed beneath client windows. Only an output view may author it; the
+  /// host refuses it from any other view.
+  kFlutterAvioHitRegionKindDesktop = 2,
 } FlutterAvioHitRegionKind;
 
 /// One input claim of the exact frame that carries the pixels. `rect` is in

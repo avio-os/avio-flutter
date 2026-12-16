@@ -26,8 +26,8 @@ AvioHitRegionLayer::AvioHitRegionLayer(DlRect rect,
       malformed_(!rect.IsFinite() || rect.GetWidth() < 0 ||
                  rect.GetHeight() < 0 || !std::isfinite(offset.x) ||
                  !std::isfinite(offset.y) ||
-                 (kind != AvioHitRegionKind::kClaim &&
-                  kind != AvioHitRegionKind::kOutputCapture)) {
+                 static_cast<uint8_t>(kind) >
+                     static_cast<uint8_t>(kLastAvioHitRegionKind)) {
   set_subtree_has_avio_hit_region(true);
 }
 

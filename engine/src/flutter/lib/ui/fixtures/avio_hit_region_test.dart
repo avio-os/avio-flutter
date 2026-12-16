@@ -8,7 +8,12 @@ part of 'ui_test.dart';
 external void _validateHitRegionAncestors(SceneBuilder builder);
 
 @pragma('vm:external-name', 'ValidateAvioHitRegionScene')
-external void _validateHitRegionScene(Scene scene, double expectedTop, bool expectClaim);
+external void _validateHitRegionScene(
+  Scene scene,
+  double expectedTop,
+  bool expectClaim,
+  int expectedKind,
+);
 
 @pragma('vm:external-name', 'ValidateAvioHitRegionAuthoring')
 external void _validateHitRegionAuthoring(bool malformedRectRejected);
@@ -27,7 +32,7 @@ void runAvioHitRegionSceneBuilder() {
   first.pop();
   first.pop();
   final Scene firstScene = first.build();
-  _validateHitRegionScene(firstScene, 23, true);
+  _validateHitRegionScene(firstScene, 23, true, AvioHitRegionKind.claim.index);
   firstScene.dispose();
 
   // Framework retention inserts the built subtree under a moved parent. The
@@ -38,7 +43,7 @@ void runAvioHitRegionSceneBuilder() {
   _validateHitRegionAncestors(second);
   second.pop();
   final Scene secondScene = second.build();
-  _validateHitRegionScene(secondScene, 53, true);
+  _validateHitRegionScene(secondScene, 53, true, AvioHitRegionKind.claim.index);
   secondScene.dispose();
 
   // Disabling updates the same engine layer: nothing is claimed.
@@ -48,9 +53,19 @@ void runAvioHitRegionSceneBuilder() {
   third.pop();
   third.pop();
   final Scene thirdScene = third.build();
-  _validateHitRegionScene(thirdScene, 0, false);
+  _validateHitRegionScene(thirdScene, 0, false, AvioHitRegionKind.claim.index);
   thirdScene.dispose();
   retained.dispose();
+
+  // A desktop claim crosses dart:ui as its own kind, positioned like a claim.
+  final SceneBuilder fourth = SceneBuilder();
+  fourth.pushOffset(10, 20);
+  fourth.pushAvioHitRegion(rect: rect, kind: AvioHitRegionKind.desktop, offset: const Offset(2, 3));
+  fourth.pop();
+  fourth.pop();
+  final Scene fourthScene = fourth.build();
+  _validateHitRegionScene(fourthScene, 23, true, AvioHitRegionKind.desktop.index);
+  fourthScene.dispose();
 
   var malformedRectRejected = false;
   try {

@@ -40,7 +40,7 @@ enum AvioReadyContentKind { static, live }
 abstract class AvioReadyContentEngineLayer implements EngineLayer {}
 
 /// What an Avio external compositor may route to a claiming view.
-enum AvioHitRegionKind { claim, outputCapture }
+enum AvioHitRegionKind { claim, outputCapture, desktop }
 
 abstract class AvioHitRegionEngineLayer implements EngineLayer {}
 

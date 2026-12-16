@@ -42,6 +42,9 @@ TEST_F(ShellTest, AvioHitRegionSceneBuilderCollectsRetainedClaims) {
     bool expect_claim = false;
     ASSERT_FALSE(Dart_IsError(
         Dart_BooleanValue(Dart_GetNativeArgument(args, 2), &expect_claim)));
+    int64_t expected_kind = -1;
+    ASSERT_FALSE(Dart_IsError(
+        Dart_IntegerToInt64(Dart_GetNativeArgument(args, 3), &expected_kind)));
     auto* scene = reinterpret_cast<Scene*>(peer);
     ASSERT_NE(scene, nullptr);
     auto tree = scene->takeLayerTree(200, 200);
@@ -64,7 +67,7 @@ TEST_F(ShellTest, AvioHitRegionSceneBuilderCollectsRetainedClaims) {
     if (expect_claim && regions.size() == 1u) {
       EXPECT_EQ(regions[0].rect,
                 DlRect::MakeXYWH(12, static_cast<float>(expected_top), 40, 30));
-      EXPECT_EQ(regions[0].kind, AvioHitRegionKind::kClaim);
+      EXPECT_EQ(static_cast<int64_t>(regions[0].kind), expected_kind);
     }
     validated_scenes++;
   };
@@ -93,7 +96,7 @@ TEST_F(ShellTest, AvioHitRegionSceneBuilderCollectsRetainedClaims) {
     EXPECT_EQ(result, Engine::RunStatus::Success);
   });
   finished->Wait();
-  EXPECT_EQ(validated_scenes, 3u);
+  EXPECT_EQ(validated_scenes, 4u);
   EXPECT_TRUE(malformed_rect_rejected);
   DestroyShell(std::move(shell), runners);
 }

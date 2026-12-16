@@ -128,6 +128,10 @@ TEST_F(AvioHitRegionLayerTest, MalformedAuthoringFailsClosedEvenWhenDisabled) {
             static_cast<AvioHitRegionKind>(7)),
       Claim(DlRect::MakeXYWH(0, 0, 10, 10), true, AvioHitRegionKind::kClaim,
             DlPoint(inf, 0)),
+      // The first value past the last kind is as unknown as any other.
+      Claim(DlRect::MakeXYWH(0, 0, 10, 10), true,
+            static_cast<AvioHitRegionKind>(
+                static_cast<uint8_t>(kLastAvioHitRegionKind) + 1)),
   };
   for (size_t i = 0; i < std::size(malformed); ++i) {
     regions.Clear();
@@ -136,6 +140,46 @@ TEST_F(AvioHitRegionLayerTest, MalformedAuthoringFailsClosedEvenWhenDisabled) {
     EXPECT_EQ(regions.invalid(), i != 2) << "case " << i;
     EXPECT_TRUE(regions.empty()) << "case " << i;
   }
+}
+
+// A desktop claim is resolved exactly like a claim: the same transform, clip
+// and offset position it, and it keeps its own kind beside the other kinds in
+// paint order. Routing it beneath client windows is the host's decision.
+TEST_F(AvioHitRegionLayerTest, DesktopClaimIsPositionedLikeAClaimInPaintOrder) {
+  const auto local = DlRect::MakeXYWH(0, 0, 100, 60);
+  auto root = std::make_shared<ContainerLayer>();
+  for (const auto kind :
+       {AvioHitRegionKind::kDesktop, AvioHitRegionKind::kClaim,
+        AvioHitRegionKind::kOutputCapture, AvioHitRegionKind::kDesktop}) {
+    auto clip = std::make_shared<ClipRectLayer>(DlRect::MakeXYWH(0, 0, 100, 40),
+                                                Clip::kHardEdge);
+    clip->Add(Claim(local, true, kind, DlPoint(4, -10)));
+    auto transform = std::make_shared<TransformLayer>(
+        DlMatrix::MakeTranslation({10.25f, 20.5f}) *
+        DlMatrix::MakeScale({2.f, 1.5f, 1.f}));
+    transform->Add(clip);
+    root->Add(transform);
+  }
+  root->Preroll(preroll_context());
+  ASSERT_EQ(regions.size(), 4u);
+  EXPECT_FALSE(regions.invalid());
+  const auto device = DlRect::MakeLTRB(18.25f, 20.5f, 210.25f, 80.5f);
+  const AvioHitRegionKind expected[] = {
+      AvioHitRegionKind::kDesktop, AvioHitRegionKind::kClaim,
+      AvioHitRegionKind::kOutputCapture, AvioHitRegionKind::kDesktop};
+  for (size_t i = 0; i < std::size(expected); ++i) {
+    EXPECT_EQ(regions[i].rect, device) << "region " << i;
+    EXPECT_EQ(regions[i].kind, expected[i]) << "region " << i;
+  }
+
+  // Disabled or invisible, a desktop claim claims nothing, as any claim.
+  regions.Clear();
+  auto hidden = std::make_shared<OpacityLayer>(0, DlPoint());
+  hidden->Add(Claim(local, true, AvioHitRegionKind::kDesktop));
+  hidden->Preroll(preroll_context());
+  Claim(local, false, AvioHitRegionKind::kDesktop)->Preroll(preroll_context());
+  EXPECT_TRUE(regions.empty());
+  EXPECT_FALSE(regions.invalid());
 }
 
 TEST_F(AvioHitRegionLayerTest, SixtyFifthCollectedClaimInvalidatesTheSet) {
@@ -329,6 +373,16 @@ TEST_F(AvioHitRegionDiffTest, ClaimChangesNeverDamageButOffsetMovesPixels) {
   t3.root()->Add(third);
   damage = DiffLayerTree(t3, t2);
   EXPECT_EQ(damage.frame_damage.bounds(), DlIRect::MakeLTRB(10, 10, 80, 60));
+
+  // Becoming a desktop claim is a claim change, not pixels.
+  auto fourth = Claim(DlRect::MakeXYWH(5, 5, 20, 20), true,
+                      AvioHitRegionKind::kDesktop, DlPoint(30, 10));
+  fourth->AssignOldLayer(third.get());
+  fourth->Add(picture);
+  MockLayerTree t4;
+  t4.root()->Add(fourth);
+  damage = DiffLayerTree(t4, t3);
+  EXPECT_TRUE(damage.frame_damage.bounds().IsEmpty());
 }
 
 }  // namespace

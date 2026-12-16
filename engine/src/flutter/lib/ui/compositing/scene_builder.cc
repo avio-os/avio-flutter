@@ -346,7 +346,7 @@ void SceneBuilder::pushAvioHitRegion(
       DlRect::MakeLTRB(SafeNarrow(left), SafeNarrow(top), SafeNarrow(right),
                        SafeNarrow(bottom)),
       enabled,
-      kind <= static_cast<uint32_t>(AvioHitRegionKind::kOutputCapture)
+      kind <= static_cast<uint32_t>(kLastAvioHitRegionKind)
           ? static_cast<AvioHitRegionKind>(kind)
           : static_cast<AvioHitRegionKind>(0xff),
       DlPoint(SafeNarrow(dx), SafeNarrow(dy)));
