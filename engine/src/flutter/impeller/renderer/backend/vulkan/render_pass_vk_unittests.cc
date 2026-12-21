@@ -138,7 +138,100 @@ TEST(RenderPassVK, BoundedAndFullPassesDoNotShareIncompatibleCachedPolicy) {
   run(bounded, *bounded.GetRenderArea());
   EXPECT_EQ(resolve.GetCachedFrameData(SampleCount::kCount4, 0, 0).render_pass,
             cached.render_pass);
+  // Bounded passes cache under their own RenderPassPolicyVK so repeated
+  // partial repaints reuse the same VkRenderPass and VkFramebuffer handles.
+  const auto& color0 = full.GetColorAttachment(0);
+  RenderPassBuilderVK bounded_builder;
+  bounded_builder.SetColorAttachment(
+      0, color0.texture->GetTextureDescriptor().format, SampleCount::kCount4,
+      color0.load_action, color0.store_action,
+      TextureVK::Cast(*color0.texture).GetLayout(), /*is_swapchain=*/false,
+      resolve.GetLayout(), TextureVK::Cast(*color0.texture).GetLayout());
+  if (auto depth = full.GetDepthAttachment(); depth.has_value()) {
+    bounded_builder.SetDepthStencilAttachment(
+        depth->texture->GetTextureDescriptor().format,
+        depth->texture->GetTextureDescriptor().sample_count, depth->load_action,
+        depth->store_action);
+  } else if (auto stencil = full.GetStencilAttachment(); stencil.has_value()) {
+    bounded_builder.SetStencilAttachment(
+        stencil->texture->GetTextureDescriptor().format,
+        stencil->texture->GetTextureDescriptor().sample_count,
+        stencil->load_action, stencil->store_action);
+  }
+  const RenderPassPolicyVK bounded_policy = bounded_builder.GetPolicy();
+  auto cached_bounded =
+      resolve.GetCachedFrameData(SampleCount::kCount4, 0, 0, &bounded_policy);
+  ASSERT_TRUE(cached_bounded.render_pass);
+  ASSERT_TRUE(cached_bounded.framebuffer);
+  EXPECT_NE(cached_bounded.render_pass, cached.render_pass);
+  run(bounded, *bounded.GetRenderArea());
+  auto reused_bounded =
+      resolve.GetCachedFrameData(SampleCount::kCount4, 0, 0, &bounded_policy);
+  EXPECT_EQ(reused_bounded.render_pass, cached_bounded.render_pass);
+  EXPECT_EQ(reused_bounded.framebuffer, cached_bounded.framebuffer);
   run(full, IRect::MakeSize(ISize(100, 100)));
+}
+
+TEST(RenderPassVK, BoundedSingleSampleExternalPassPreservesLayoutAndCaches) {
+  auto context = MockVulkanContextBuilder().Build();
+  TextureDescriptor desc;
+  desc.size = ISize(64, 64);
+  desc.format = PixelFormat::kR8G8B8A8UNormInt;
+  desc.storage_mode = StorageMode::kDevicePrivate;
+  desc.usage = TextureUsage::kRenderTarget | TextureUsage::kShaderRead;
+  auto allocation = context->GetResourceAllocator()->CreateTexture(desc);
+  ASSERT_TRUE(allocation);
+  const auto& image = TextureVK::Cast(*allocation);
+  auto source = std::make_shared<ExternalRenderTargetSourceVK>(
+      image.GetImage(), image.GetImageView(), desc);
+  auto external = std::make_shared<TextureVK>(context, source);
+
+  RenderTarget target;
+  ColorAttachment colour;
+  colour.texture = external;
+  colour.load_action = LoadAction::kClear;
+  colour.store_action = StoreAction::kStore;
+  colour.clear_color = Color::BlackTransparent();
+  target.SetColorAttachment(colour, 0);
+  ASSERT_TRUE(target.SetRenderArea(IRect::MakeXYWH(8, 12, 24, 20)));
+
+  auto run_bounded = [&]() {
+    auto buffer = context->CreateCommandBuffer();
+    auto pass = buffer->CreateRenderPass(target);
+    ASSERT_TRUE(pass);
+    const auto& areas = GetRecordedRenderAreas(
+        CommandBufferVK::Cast(*buffer).GetCommandBuffer());
+    ASSERT_EQ(areas.size(), 1u);
+    EXPECT_EQ(areas[0].offset.x, 8);
+    EXPECT_EQ(areas[0].offset.y, 12);
+    EXPECT_EQ(areas[0].extent.width, 24u);
+    EXPECT_EQ(areas[0].extent.height, 20u);
+    EXPECT_TRUE(pass->EncodeCommands());
+    EXPECT_TRUE(CommandBufferVK::Cast(*buffer).EndCommandBuffer());
+  };
+
+  run_bounded();
+  RenderPassBuilderVK expected_builder;
+  expected_builder.SetColorAttachment(
+      0, desc.format, SampleCount::kCount1, LoadAction::kClear,
+      StoreAction::kStore, vk::ImageLayout::eGeneral,
+      /*is_swapchain=*/external->IsSwapchainImage(),
+      /*preserved_resolve_layout=*/std::nullopt,
+      /*preserved_colour_layout=*/vk::ImageLayout::eGeneral);
+  const RenderPassPolicyVK bounded_policy = expected_builder.GetPolicy();
+  EXPECT_EQ(bounded_policy.attachments[0].loadOp, vk::AttachmentLoadOp::eClear);
+  EXPECT_EQ(bounded_policy.attachments[0].initialLayout,
+            vk::ImageLayout::eGeneral);
+  auto first_cached =
+      external->GetCachedFrameData(SampleCount::kCount1, 0, 0, &bounded_policy);
+  ASSERT_TRUE(first_cached.render_pass);
+  ASSERT_TRUE(first_cached.framebuffer);
+
+  run_bounded();
+  auto second_cached =
+      external->GetCachedFrameData(SampleCount::kCount1, 0, 0, &bounded_policy);
+  EXPECT_EQ(second_cached.render_pass, first_cached.render_pass);
+  EXPECT_EQ(second_cached.framebuffer, first_cached.framebuffer);
 }
 
 TEST(RenderPassVK, PolicyDistinguishesLoadActionAndInitialLayout) {

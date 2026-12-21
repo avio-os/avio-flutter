@@ -192,10 +192,11 @@ RenderPassVK::RenderPassVK(const std::shared_ptr<const Context>& context,
   RenderPassBuilderVK builder;
   PopulateRenderPassBuilder(builder, is_swapchain);
   const RenderPassPolicyVK policy = builder.GetPolicy();
-  // The cache key does not encode resolve preservation for bounded passes.
-  // Bounded passes must neither consume nor overwrite a full-pass cache entry.
-  const bool cacheable = !render_target_.GetRenderArea() &&
-                         policy.count <= RenderPassPolicyVK::kCapacity;
+  // `RenderPassPolicyVK` records every color, resolve, and depth/stencil
+  // attachment description (including preserved initialLayout and loadOp for
+  // bounded passes), so full and bounded passes cache safely under distinct
+  // policies without per-frame VkRenderPass/VkFramebuffer recreation.
+  const bool cacheable = policy.count <= RenderPassPolicyVK::kCapacity;
   if (cacheable) {
     frame_data = frame_data_texture.GetCachedFrameData(
         sample_count, cache_mip_level, cache_slice, &policy);

@@ -12,6 +12,7 @@
 #include "flutter/fml/trace_event.h"
 #include "flutter/shell/common/dl_op_spy.h"
 #include "impeller/display_list/dl_dispatcher.h"  // nogncheck
+#include "impeller/renderer/context.h"            // nogncheck
 #include "third_party/skia/include/gpu/ganesh/GrDirectContext.h"
 #include "third_party/skia/include/gpu/ganesh/GrRecordingContext.h"
 
@@ -168,13 +169,20 @@ EmbedderExternalView::RenderResult EmbedderExternalView::Render(
     impeller::RenderTarget target = *impeller_target;
     auto color = target.GetColorAttachment(0u);
     color.clear_color = impeller::Color::BlackTransparent();
-    // A bounded Vulkan MSAA pass resolves only the damage region and retains
-    // the selected image outside it. Other factories still require full raster.
+    // Bounded Vulkan passes (both MSAA and single-sampled Coverage AA) clear
+    // and write only within renderArea while preserving pixels outside it via
+    // preserved attachment initial layouts. Non-Vulkan backends retain the
+    // software kSrc damage clear path.
+    const bool is_vulkan =
+        aiks_context->GetContext()->GetBackendType() ==
+        impeller::Context::BackendType::kVulkan;
     const bool replaces_whole_target =
         render_target.RasterReplacesWholeTarget();
     const bool honors_damage =
         buffer_damage.has_value() && !replaces_whole_target;
-    if (!honors_damage || color.resolve_texture) {
+    const bool hardware_bounded_clear =
+        honors_damage && (color.resolve_texture || (is_vulkan && clear_surface));
+    if (!honors_damage || hardware_bounded_clear) {
       color.load_action = impeller::LoadAction::kClear;
     }
     target.SetColorAttachment(color, 0u);
@@ -197,7 +205,7 @@ EmbedderExternalView::RenderResult EmbedderExternalView::Render(
         damage_rects.push_back(
             SkIRect::MakeLTRB(rounded.GetLeft(), rounded.GetTop(),
                               rounded.GetRight(), rounded.GetBottom()));
-        if (clear_surface && honors_damage && !color.resolve_texture) {
+        if (clear_surface && honors_damage && !hardware_bounded_clear) {
           dl_builder.DrawRect(DlRect::Make(rounded), clear_paint);
         }
       }
@@ -208,7 +216,7 @@ EmbedderExternalView::RenderResult EmbedderExternalView::Render(
         return RenderResult::kNoVisualChange;
       }
     }
-    if (honors_damage && color.resolve_texture) {
+    if (honors_damage && (color.resolve_texture || is_vulkan)) {
       // Dispatch uses one bounding rectangle for disjoint damage. The Vulkan
       // render area and every dynamic scissor must use exactly that same union.
       SkIRect area = damage_rects.front();
