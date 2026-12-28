@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 264" width="1200" height="264" role="img" aria-label="Avio Flutter engine fork boundary">
+  <rect x="0.5" y="0.5" width="1199" height="263" rx="16" fill="#FBFCFE" stroke="#DEDFE2" stroke-width="1"/>
+  <text x="32" y="36" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="600" letter-spacing="1.2" fill="#2F6AA8">ENGINE FORK BOUNDARY · 79 AVIO PATCHES OVER UPSTREAM FLUTTER</text>
+  <text x="1168" y="36" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#616368">x86_64 &amp; aarch64 · prebuilt .tar.zst releases</text>
+  <line x1="32" y1="50" x2="1168" y2="50" stroke="#E5E6E9" stroke-width="1"/>
+
+  <rect x="32" y="76" width="304" height="134" rx="12" fill="#FFFFFF" stroke="#DEDFE2" stroke-width="1"/>
+  <text x="50" y="104" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="650" fill="#0A0D13">Dart Framework &amp; dart:ui</text>
+  <rect x="276" y="88" width="46" height="20" rx="10" fill="#F4F6F8" stroke="#DEDFE2" stroke-width="1"/><text x="299.0" y="101.5" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#2F6AA8">Dart</text>
+  <text x="50" y="126" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Retained compositor material nodes</text>
+  <text x="50" y="145" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Desktop hit-region routing</text>
+  <text x="50" y="164" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">On-demand GTK semantics</text>
+  <text x="50" y="183" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Upstream DEPS &amp; tools untouched</text>
+  <line x1="336" y1="143" x2="396" y2="143" stroke="#2F6AA8" stroke-width="1.5"/>
+  <polygon points="396,143 389,139 389,147" fill="#2F6AA8"/>
+  <text x="366.0" y="134" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#616368">FFI</text>
+  <rect x="396" y="76" width="368" height="134" rx="12" fill="#EAF3FC" stroke="#BBD6F2" stroke-width="1"/>
+  <text x="414" y="104" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="650" fill="#0A0D13">Impeller &amp; Embedder (79 Patches)</text>
+  <rect x="704" y="88" width="46" height="20" rx="10" fill="#F4F6F8" stroke="#DEDFE2" stroke-width="1"/><text x="727.0" y="101.5" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#2F6AA8">C++</text>
+  <text x="414" y="126" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Hardware bounded clear (Coverage AA)</text>
+  <text x="414" y="145" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Async VK PSO cache &amp; LayerRegion bank</text>
+  <text x="414" y="164" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Per-display vsync &amp; idle boundaries</text>
+  <text x="414" y="183" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Fontconfig enabled (skia + flutter)</text>
+  <line x1="764" y1="143" x2="844" y2="143" stroke="#2F6AA8" stroke-width="1.5"/>
+  <polygon points="844,143 837,139 837,147" fill="#2F6AA8"/>
+  <text x="804.0" y="134" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#616368">9-sym ABI</text>
+  <rect x="844" y="76" width="324" height="134" rx="12" fill="#FFFFFF" stroke="#DEDFE2" stroke-width="1"/>
+  <text x="862" y="104" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="650" fill="#0A0D13">avio-shell-host &amp; Apps</text>
+  <rect x="1084" y="88" width="70" height="20" rx="10" fill="#F4F6F8" stroke="#DEDFE2" stroke-width="1"/><text x="1119.0" y="101.5" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#2F6AA8">Verified</text>
+  <text x="862" y="126" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Zero-copy DMA-BUF texture publish</text>
+  <text x="862" y="145" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Pinned SHA-256 + ELF ABI check</text>
+  <text x="862" y="164" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Release compiler bundle digest</text>
+  <text x="862" y="183" font-family="'Figtree', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#3F4247">Fetched via fetch-flutter-engine.sh</text>
+
+  <text x="600" y="238" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#616368">check-flutter-engine-abi.sh verifies all 9 embedder symbols and proves the compositor binary never links libflutter_engine.so</text>
+</svg>
